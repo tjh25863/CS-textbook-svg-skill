@@ -28,7 +28,7 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 如果 Agent 支持 `$` 调用，可以直接输入下面的提示词。
 
-> 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图，标出双方各自进入 `ESTABLISHED` 的时刻，导出 150 mm 宽的黑白 SVG 和 PDF。
+> 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图
 
 如果已有论文段落或草图，可以一并提供。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出与灰度预览)。
 
