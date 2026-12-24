@@ -1,6 +1,6 @@
 # Diagram Layouts
 
-Use these layouts as starting points. Adapt, combine or skip them to match the content, audience and any supplied reference. The named components come from [svg_kit.py](../scripts/svg_kit.py).
+Use these layouts as starting points. Follow the subject's visual conventions and any supplied reference. Adapt, combine or replace the suggested components from [svg_kit.py](../scripts/svg_kit.py) when another shape makes the diagram easier to read.
 
 ---
 

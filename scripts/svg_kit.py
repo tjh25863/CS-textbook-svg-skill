@@ -705,8 +705,9 @@ class SvgDoc:
 
     def block(
         self, x, y, w, h, title, sub=None, lines=None, kind="hw",
-        rx=0, clk=False, title_size=13, sub_size=12, line_size=12,
+        rx=0, clk=False, title_size=13, sub_size=12, line_size=12, *, outline=None,
     ):
+        """Draw a styled block. Optional outline vertices use local unit-square coordinates."""
         styles = {
             "hw":     (PAPER,       INK,    1.65, None,  INK),
             "reg":    (SURFACE_ALT, INK,    1.60, None,  INK),
@@ -721,7 +722,17 @@ class SvgDoc:
             "bw_inv": (BW_INK,      BW_INK, 1.55, None,  PAPER),
         }
         fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
-        self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
+        if outline is None:
+            self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
+        else:
+            vertices = list(outline)
+            if len(vertices) < 3 or any(not (0 <= u <= 1 and 0 <= v <= 1) for u, v in vertices):
+                raise ValueError("outline needs at least three (u, v) vertices in [0, 1]")
+            area2 = sum(u * vertices[i-1][1] - v * vertices[i-1][0] for i, (u, v) in enumerate(vertices))
+            if abs(area2) < 1e-12:
+                raise ValueError("outline must enclose a nonzero area")
+            points = [(x + u * w, y + v * h) for u, v in vertices]
+            self.poly(self.nodes, points, fill=fill, stroke=stroke, sw=sw, dash=dash, role="box")
         cx = x + w / 2.0
         usable_h = h - (10 if clk else 0)
         n_lines = len(lines) if lines else 0
@@ -741,7 +752,9 @@ class SvgDoc:
                 self.txt(cx, cur_y, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=True)
             if lines:
                 div_y = cur_y + 7.0
-                self.line(self.nodes, x + 8, div_y, x + w - 8, div_y, stroke=BORDER, sw=0.9, role="divider")
+                # The rectangular divider could cross a sloping or concave outline.
+                if outline is None:
+                    self.line(self.nodes, x + 8, div_y, x + w - 8, div_y, stroke=BORDER, sw=0.9, role="divider")
                 cur_y = div_y + line_size + 4.5
                 for item in lines:
                     if isinstance(item, tuple):
