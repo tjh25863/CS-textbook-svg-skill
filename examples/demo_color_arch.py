@@ -4,8 +4,8 @@
 Demonstrates:
   - Open white canvas, NO figure title, zero redundant explanation boxes
   - Consistent bit-field notation on both Virtual & Physical Address bars (bit ranges above)
-  - Grayscale-safe soft blue tint (#e8efff) + dark-header TLB table + combinational logic
-  - 3-channel dual-encoded wires with zero-crossing Miss refill & >= 18px straight arrow lead-ins
+  - BLUE_SOFT tint (#f8faff) + dark-header TLB table + combinational logic
+  - Separate data, control and refill paths
 """
 
 from pathlib import Path
@@ -14,7 +14,7 @@ import sys
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from svg_kit import SvgDoc, PAPER, INK, MUTED, SURFACE_ALT, BLUE, BLUE_SOFT, BLUE_MID, RED
+from svg_kit import SvgDoc, PAPER, INK, MUTED, SURFACE_ALT, BLUE, BLUE_SOFT, RED
 
 
 def build_demo_tlb(out_svg):
@@ -54,7 +54,7 @@ def build_demo_tlb(out_svg):
             ("15",  "0", "0x0000",  "0x00000", "---"),
         ],
         hdr_h=28, row_h=30,
-        highlight_rows={2: (BLUE_MID, BLUE)},
+        highlight_rows={2: (BLUE_SOFT, BLUE)},
     )
     idx_cy = tbl["row_cys"][2]
     tbl_bot = tbl["y"] + tbl["h"]

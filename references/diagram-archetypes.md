@@ -4,16 +4,17 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 ---
 
-## Archetype 1 — Multi-Panel Morph / Structural Diff (`bw`)
+## Archetype 1 — Multi-Panel Morph / Structural Diff (`color`)
 **Use for**: Algorithm transformations, graph/tree traversals, local-search operators, data-structure mutations (insert/delete/rotate), problem formulation pipelines.
 
 **Visual Formula**:
 - Arrange 2–4 borderless sub-panels left to right, each topped by a short floating `panel_header(cx, 24, "...")` (no enclosing boxes, no outer title).
 - Join sequential stages with minimalist `panel_arrow(mid_x, cy)`.
 - **Comparisons** work best with stable node positions unless movement itself illustrates the change.
-- Highlight the root/start/pivot vertex with inverted black fill (`graph_node(..., style="filled")`).
-- For bidirectional traversal on trees/graphs, pair opposing `edge(..., bend=0.18)` in `bw` (forward) and `bw_mid` (return).
-- For structural diffs (e.g., 2-opt, tree rotation), apply the **3-tier B&W diff**: deleted = `bw_del` (mid-gray dashed), unchanged = `bw_old` (light gray), added = `bw_new` (bold black).
+- Highlight the root, start or pivot with `graph_node(..., style="blue")`.
+- For a traversal and its return, pair opposing `edge(..., bend=0.18)` paths with the same signed bend.
+- Keep unchanged edges neutral. Use `blue` for chosen or added edges and `red` for removed edges when both changes matter.
+- For a requested monochrome comparison, use `bw_del`, `bw_old` and `bw_new` for removed, unchanged and added edges.
 
 ---
 
@@ -22,7 +23,7 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 **Visual Formula**:
 - **Top-left**: `bit_row(...)` splitting the key/address into proportional fields (`Tag | Index | Offset`), shading the index field `BLUE_SOFT` to visually link with the dashed blue index wire.
-- **Middle-left**: `table_block(...)` with solid-black header row (`INK` fill, white text), muted `⋮` on white, and **one highlighted active row** (`highlight_rows={idx: (BLUE_MID, BLUE)}`).
+- **Middle-left**: `table_block(...)` with solid-black header row (`INK` fill, white text), muted `⋮` on white, and **one highlighted active row** (`highlight_rows={idx: (BLUE_SOFT, BLUE)}`).
 - **Right**: Crisp domain logic (`cmp_circle(..., "==")`, `and_gate(...)`, `adder(...)`, `mux(...)`).
 - **3-Channel Orthogonal Wiring**:
   - Data/address path (`data`/`heavy` black solid): input key → table tag/value → comparator/MUX → output.
@@ -31,12 +32,12 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 ---
 
-## Archetype 3 — Finite State Machine / Directed State Graph (`color` or `bw`)
+## Archetype 3 — Finite State Machine / Directed State Graph (`color`)
 **Use for**: Saturating counters, OS process/thread lifecycle, TCP state machine, cache coherence (MESI/MSI), lexer/protocol FSM, Markov chains.
 
 **Visual Formula**:
 - **Spatial partitioning**: Group states symmetrically (e.g., left vs. right split by a thin vertical dashed `divider` line with concise partition headers like `Cnt[1] = 0 · 预测顺序 (NT)` vs `Cnt[1] = 1 · 预测跳转 (T)`).
-- **Progressive fill saturation**: Encode state intensity or grouping via fill progression (`SURFACE_ALT` → `PAPER` → `BLUE_SOFT` → `BLUE_MID`).
+- Use `BLUE_SOFT` for the active state. Reserve `BLUE_MID` for a distinct level in an ordered set of states.
 - **Opposing transitions** use the same signed bend in both directions. Swapping the endpoints already reverses the normal. Try `bend=0.22` on both edges, with `trim1=r+1.5` and `trim2=r+2.5` for equal radii.
 - **Self-loops**: Use `self_loop(cx, cy, r, angle_deg=90, ...)` anchored neatly on the outer perimeter (top or bottom).
 - **Initial state**: Short incoming horizontal `reset` / `start` arrow from the outer margin.
@@ -68,7 +69,7 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 ---
 
-## Archetype 6 — Memory Layout / Bit-Field / Protocol Frame (`color` or `bw`)
+## Archetype 6 — Memory Layout / Bit-Field / Protocol Frame (`color`)
 **Use for**: Virtual address space, stack/heap layout, ELF sections, TCP/IP/UART packets, binary frame formats, instruction encodings.
 
 **Visual Formula**:
@@ -78,13 +79,13 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 ---
 
-## Archetype 7 — Array / Matrix / DP / Pointer Trace (`bw`)
+## Archetype 7 — Array / Matrix / DP / Pointer Trace (`color`)
 **Use for**: Dynamic programming (Kadane, knapsack, edit distance), divide-and-conquer split/merge, sliding windows, adjacency/distance matrices, sorting partitions.
 
 **Visual Formula**:
-- Draw arrays with `array_strip(..., indices=...)` highlighting the active/pivot elements via `soft` (`#e4e4e4`) or `inv` (`#161616` + white text).
-- Draw matrices with `matrix(..., shade_pred=...)` highlighting special entries (`+\infty`, unreachable, diagonal) via soft gray fill.
-- Show candidate vs. chosen subarrays/transitions using `span_bracket` (bold solid `#161616` for chosen vs. thin gray `#666666` for rejected) or bold vs. light arrows.
+- Use the `blue` highlight in `array_strip` for active or pivot elements.
+- Use `matrix(..., shade_pred=..., shade_fill=BLUE_SOFT)` to call out selected entries.
+- Keep candidates neutral and use `span_bracket(..., color=BLUE)` for a chosen range.
 
 ---
 
@@ -95,11 +96,11 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 - Align participants across the top. Time runs downward. Choose the arrow geometry according to what the reader needs to compare.
 - When transmission time matters, place the arrow tail at the send time and the tip lower at the receive time. Use `edge(...)` between the two time axes. For a TCP handshake, align each state change with its local event. Keep flags and sequence numbers near the arrows and leave the protocol explanation to the accompanying text.
 - When only message order matters, use `lifeline(...)` and horizontal `seq_msg(...)` arrows. Use `activation_bar(...)` for actual processing intervals. Pass lifeline centers to `seq_msg` to meet the facing edges of the bars.
-- Keep line styles consistent unless they encode a distinction the reader can identify. Place short state labels alongside the corresponding lifeline.
+- Keep equivalent messages in the same style. Use `BLUE` for the state or event the reader should track. Place short state labels alongside the corresponding lifeline.
 
 ---
 
-## Archetype 9 — Program / Control Flowchart (`color` or `bw`)
+## Archetype 9 — Program / Control Flowchart (`color`)
 **Use for**: OS interrupt handling, page-fault handler, scheduling decision loop, compiler pass control flow, algorithm branch structure.
 
 **Visual Formula**:
@@ -109,7 +110,7 @@ Use these layouts as starting points. Adapt, combine or skip them to match the c
 
 ---
 
-## Archetype 10 — Layered Architecture Stack (`color` or `bw`)
+## Archetype 10 — Layered Architecture Stack (`color`)
 **Use for**: OSI / TCP-IP network stack, OS user/kernel/HAL layers, storage/cache hierarchy, deep-learning or compiler stage stacks.
 
 **Visual Formula**:

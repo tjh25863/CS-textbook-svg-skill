@@ -14,10 +14,10 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  10. [CLK-HIT]       Non-control wire or text colliding with a clock triangle
  11. [OUT-CANVAS]    Text extending outside the SVG viewBox
  12. [TXT-OVERFLOW]  Text overflowing a box, header, circle or polygon
- 13. [PRINT-FONT]    Printed font size at `data-print-mm` below minimum readable floor (default 6.5 pt)
+ 13. [PRINT-FONT]    Label size at `data-print-mm` below minimum readable floor (default 6.5 pt)
  14. [ARROW-CAP]     Arrowed wire uses protruding square/round linecap or refX too close to tip
  15. [ARROW-CRAMPED] Fallback arrowhead (error) or lead-in below 14 px (warning)
- 16. [LOW-CONTRAST]  Advisory for faint fills or similar text and box colors
+ 16. [LOW-CONTRAST]  Advisory for similar text and box colors
  17. [PROSE-WARN]    Advisory warning for verbose prose sentences or footnote prefixes inside diagrams
 
 Usage:
@@ -266,7 +266,6 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
     markers = {}
     arrow_cap_checks = []
     fallback_arrowheads = []
-    semantic_fills = set()
 
     for el in root.iter():
         if el.tag.split("}")[-1] == "marker":
@@ -297,9 +296,6 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
                     activations.append((x, y, x + w, y + h))
                 rect_boxes.append((x, y, w, h, el.get("fill")))
                 rect_nodes.append((x, y, w, h, "rect", None))
-                fl = (el.attrib.get("fill") or "").strip().lower()
-                if role in ("box", "activation") and fl not in ("", "none", "#ffffff", "#fff", "white", "#fafafa"):
-                    semantic_fills.add(fl)
         elif tag == "polygon":
             pts = [tuple(map(float, p.split(","))) for p in el.attrib.get("points", "").strip().split()]
             if not pts:
@@ -314,9 +310,6 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             elif role == "box":
                 polygons.append(pts)
                 rect_nodes.append((*bb, "polygon", pts))
-                fl = (el.attrib.get("fill") or "").strip().lower()
-                if fl not in ("", "none", "#ffffff", "#fff", "white", "#fafafa"):
-                    semantic_fills.add(fl)
         elif tag == "circle":
             cx = float(el.attrib.get("cx", 0))
             cy = float(el.attrib.get("cy", 0))
@@ -327,9 +320,6 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
                 tap_dots.append((cx, cy))
             elif role == "node" or (role not in ("legend", "node_inner") and r >= 10):
                 circle_nodes.append((cx, cy, r))
-                fl = (el.attrib.get("fill") or "").strip().lower()
-                if fl not in ("", "none", "#ffffff", "#fff", "white", "#fafafa"):
-                    semantic_fills.add(fl)
         elif tag == "path":
             if role == "gate":
                 segs = [s for sp in parse_path_subpaths(el.attrib.get("d", "")) for s in sp]
@@ -621,13 +611,7 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             if rect_overlap((bx, by, bw, bh), tri, pad=0.5):
                 errors.append(f"  [CLK-HIT] '{txt}' hits clk triangle")
 
-    # 8. Canvas bounds, box overflow, print-size floor, grayscale contrast, and anti-prose check
-    for fl in sorted(semantic_fills):
-        lum = _hex_luminance(fl)
-        if lum is not None and (1.0 - lum) < 0.055:
-            warnings.append(
-                f"  [LOW-CONTRAST] fill='{fl}' has luminance {lum * 100:.1f}% (may vanish in B&W print; darken <= 94%)"
-            )
+    # 8. Canvas bounds, box overflow, label size, text contrast and prose
 
     min_pt_seen = 999.0
     col_pt = mm * 72.0 / 25.4
@@ -686,9 +670,9 @@ def audit_many(paths, min_print_pt=6.5, strict=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Audit textbook SVG diagrams for geometric & print-size quality.")
+    ap = argparse.ArgumentParser(description="Audit textbook SVG diagrams for geometry and legibility.")
     ap.add_argument("files", nargs="+", help="One or more .svg file paths")
-    ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum printed font size in pt (default: 6.5)")
+    ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum label size in pt at placement width (default: 6.5)")
     ap.add_argument("--strict", action="store_true", help="Treat advisory warnings as errors")
     args = ap.parse_args()
     total = audit_many([Path(f) for f in args.files], min_print_pt=args.min_pt, strict=args.strict)

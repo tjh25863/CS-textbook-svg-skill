@@ -9,7 +9,7 @@ Use this cheatsheet to call [svg_kit.py](../scripts/svg_kit.py) directly without
 ```python
 doc = SvgDoc(
     width=780, height=340, title="", desc="",
-    print_mm=150,           # target print column width in mm (used for font calibration & audit)
+    print_mm=150,           # target placement width in mm (used for font calibration & audit)
     mode="color",           # "color" | "bw" | "semantic"
     font_profile="sans",    # "sans" / "slides" (YaHei/PingFang) | "thesis" (Times New Roman + SimSun)
 )
@@ -18,16 +18,16 @@ doc.to_svg()                # -> str
 ```
 
 - With `auto_scale=True`, text is sized for at least 6.55 pt at the specified placement width. Recheck after fitting. `print_mm` calibrates text for embedding and does not set the PDF page width.
-- `mode="bw"` converts hex paint attributes to grayscale on export, including markers and patterns. Use line weights, dashes and labels to preserve distinctions. Custom CSS and named colors need separate review. In color and semantic modes, choose component styles explicitly.
+- `mode="bw"` converts hex paint attributes to grayscale on export, including markers and patterns. Custom CSS and named colors need separate review. For the default `color` and for `semantic`, apply the built-in styles explicitly. The mode alone does not assign accents.
 
 ---
 
 ## 2. Exported Color Constants & Wire Kinds
 
-- **Neutral**: `PAPER` (`#ffffff`), `INK` (`#111111`), `TEXT` (`#262626`), `MUTED` (`#525252`), `SUBTLE` (`#94a3b8`), `BORDER` (`#d4d4d8`), `GRID` (`#cbd5e1`), `SURFACE` (`#fafafa`), `SURFACE_ALT` (`#eceef2`), `HDR_BG` (`#e5e7eb`)
+- **Neutral**: `PAPER` (`#ffffff`), `INK` (`#111111`), `TEXT` (`#262626`), `MUTED` (`#525252`), `SUBTLE` (`#94a3b8`), `BORDER` (`#d4d4d8`), `GRID` (`#cbd5e1`), `SURFACE` (`#fafafa`), `SURFACE_ALT` (`#f3f4f6`), `HDR_BG` (`#e5e7eb`)
 - **`bw` (B&W)**: `BW_INK` (`#161616`), `BW_MID` (`#666666`), `BW_LIGHT` (`#bdbdbd`), `BW_SOFT` (`#e4e4e4`), `BW_GRID` (`#a4a4a4`)
-- **`color` (Dual-Accent)**: `BLUE` (`#1d4ed8`), `BLUE_SOFT` (`#e8efff`), `BLUE_MID` (`#cfe2ff`), `RED` (`#b91c1c`), `RED_SOFT` (`#fde8e8`), `RED_MID` (`#fecaca`)
-- **`semantic` (Cross-Modal)**: `GREEN` (`#15803d`), `GREEN_SOFT` (`#ccebd7`), `CYAN` (`#0369a1`), `CYAN_SOFT` (`#dbeafe`), `AMBER` (`#a16207`), `AMBER_SOFT` (`#fbeab5`), `VOID_BG` (`#eceef2`), `VOID_BR` (`#64748b`), `VOID_TXT` (`#475569`)
+- **`color` (Dual-Accent)**: `BLUE` (`#1d4ed8`), `BLUE_SOFT` (`#f8faff`), `BLUE_MID` (`#dbeafe`), `RED` (`#b91c1c`), `RED_SOFT` (`#fef2f2`), `RED_MID` (`#fecaca`)
+- **`semantic` (Cross-Modal)**: `GREEN` (`#15803d`), `GREEN_SOFT` (`#ccebd7`), `CYAN` (`#0369a1`), `CYAN_SOFT` (`#dbeafe`), `AMBER` (`#a16207`), `AMBER_SOFT` (`#fef3c7`), `VOID_BG` (`#f3f4f6`), `VOID_BR` (`#64748b`), `VOID_TXT` (`#475569`)
 - **Wire `kind` values**: `"heavy"`, `"data"`, `"ctrl"` (blue dashed), `"blue"`, `"fwd"` (red dash-dot), `"red"`, `"green"`, `"cyan"`, `"amber"`, `"bw"`, `"bw_new"` (bold), `"bw_dash"`, `"bw_mid"`, `"bw_del"` (mid dashed), `"bw_old"` (light solid), `"bw_ref"` (light dotted), `"aux"`, `"grid"`
 
 ---
@@ -52,7 +52,7 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 - `doc.domain_panel(x, y, w, h, title=None, tag=None, tone="white", dash=None, rx=0, title_size=13, tag_size=12)` — `tone`: `"white"|"side"|"blue"|"bw"`
 - `doc.panel_header(cx, y, title, size=14.5, color=None)`
 - `doc.block(x, y, w, h, title, sub=None, lines=None, kind="hw", rx=0, clk=False, title_size=13, sub_size=12, line_size=12)` — `kind`: `"hw"|"reg"|"ctrl"|"blue"|"red"|"green"|"amber"|"muted"|"bw"|"bw_alt"|"bw_inv"`; `lines`: `[str | (str, color, is_mono)]`
-- `doc.table_block(x, y, cols, rows, hdr_h=28, row_h=30, header_fill=INK, header_text=PAPER, highlight_rows=None, hdr_size=12, cell_size=12, mono=True)` — `cols`: `[(width, hdr)]`, `highlight_rows` maps each selected row to `(bg, fg)`. Prefer `(BLUE_MID, BLUE)` for contrast against white ellipsis rows. Returns a dict with `x`, `y`, `w`, `h`, `row_cys` (row centers) and `col_xs` (column bounds as `(x1, x2)` pairs).
+- `doc.table_block(x, y, cols, rows, hdr_h=28, row_h=30, header_fill=INK, header_text=PAPER, highlight_rows=None, hdr_size=12, cell_size=12, mono=True)` — `cols`: `[(width, hdr)]`, `highlight_rows` maps each selected row to `(bg, fg)`. Use `(BLUE_SOFT, BLUE)` for a blue selection. Selected rows automatically use bold text (weight 700). Returns a dict with `x`, `y`, `w`, `h`, `row_cys` (row centers) and `col_xs` (column bounds as `(x1, x2)` pairs).
 - `doc.matrix(x, y, cell_size, row_labels, col_labels, values, shade_pred=None, shade_fill=BW_SOFT, border_color=BW_GRID, label_color=BW_MID, text_size=13, label_size=13)` → returns a dict with `x`, `y`, `w`, `h`
 - `doc.array_strip(x, y, cell_w, cell_h, values, indices=None, highlight=None, rx=0, gap=0, val_size=14, idx_size=12)` — `highlight`: `{idx: "inv"|"soft"|"blue"|"green"|"amber"|(fill,stroke,fg,bold)}` → **returns** `[cx_0, cx_1, ...]`
 - `doc.bit_row(x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12)` — `fields`: `[(w, bits_str, name[, val[, fill]])]` → **returns** `[(x1, x2), ...]`
@@ -99,6 +99,7 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 ```powershell
 python "<skill_dir>\scripts\check.py" my_fig.py [out.svg] [--scale 2] [--fit] [--pad 18] [--pdf] [--gray] [--strict] [--skip-render] [--min-pt 6.5]
 ```
+- `--gray` adds a separate grayscale PNG only when requested. It leaves the original colors intact.
 - A generator receives a temporary SVG path. Write a self-contained SVG there. The tool validates new output before replacing the destination. With `--fit`, it fits the generated file at the requested path.
 - For existing SVGs, pass just the SVG path and flags. Both tools write a sibling `*_fit.svg` with matching exports when fitting. Use `--in-place` only for an intentional overwrite. Only `data-role="canvas-bg"` marks a resizable background.
 - `check.py` checks the final SVG after any fit. Exit 0 means PASS, 1 means failure, and 2 means PARTIAL for unavailable rendering or conflicting export requests. Invalid arguments also exit 2. Explicit `--skip-render` alone requests a static check.
@@ -123,8 +124,8 @@ python "<skill_dir>\scripts\check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 | `[CLK-HIT]` | Error | Non-control wire or text hits a clock triangle |
 | `[OUT-CANVAS]` | Error | Text extends outside the SVG `viewBox` |
 | `[TXT-OVERFLOW]` | Error | Text overflows a box, header, circle or polygon |
-| `[PRINT-FONT]` | Error | Printed font size at `data-print-mm` `< --min-pt` (default `6.5 pt`) |
+| `[PRINT-FONT]` | Error | Label size at `data-print-mm` `< --min-pt` (default `6.5 pt`) |
 | `[ARROW-CAP]` | Error | Arrowed wire uses `square`/`round` linecap or `refX` narrower than stroke |
 | `[ARROW-CRAMPED]` | Mixed | Very short fallback arrow is an error. A bent lead-in below 14 px is a warning |
-| `[LOW-CONTRAST]` | Warning | Faint semantic fill or similar hex text and box colors |
+| `[LOW-CONTRAST]` | Warning | Similar hex text and box colors |
 | `[PROSE-WARN]` | Warning | Verbose sentence or `注：`/`Note:` prefix inside diagram |

@@ -297,7 +297,7 @@ def render_batch(
                     page.evaluate("document.documentElement.style.filter = 'grayscale(1)'")
                     page.screenshot(path=str(gray_p))
                     outputs.append(gray_p)
-                    print(f"[GRAY] {gray_p} (B&W print preview)")
+                    print(f"[GRAY] {gray_p}")
 
             context.close()
         finally:
@@ -317,7 +317,7 @@ def main():
     ap.add_argument("files", nargs="+", help="One or more .svg files")
     ap.add_argument("--scale", type=float, default=2.0, help="PNG device scale factor (default: 2.0)")
     ap.add_argument("--pdf", action="store_true", help="Also export embedded-font vector .pdf for LaTeX/Overleaf")
-    ap.add_argument("--gray", action="store_true", help="Also export *_gray.png to preview B&W printing")
+    ap.add_argument("--gray", action="store_true", help="Also export a grayscale preview (*_gray.png)")
     ap.add_argument("--fit", action="store_true", help="Auto-crop SVG width/height/viewBox tightly around rendered content")
     ap.add_argument("--in-place", action="store_true", help="With --fit, update the source instead of writing *_fit.svg")
     ap.add_argument("--pad", type=float, default=18.0, help="Outer padding in px used with --fit (default: 18)")

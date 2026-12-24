@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """General-purpose textbook & course-report SVG diagram builder.
 
-Supports three restrained, print-calibrated visual modes:
-  - bw (B&W Monochrome):   4 luminance levels + fill inversion / weight / dash encoding
+Built-in palettes (default: color):
   - color (Dual-Accent): Ink skeleton + Textbook Blue (control/active) + Textbook Red (feedback/alert)
   - semantic (Cross-Modal): Ink outlines + low-saturation semantic hues (Green / Cyan / Amber / Void)
+  - bw (Monochrome): Neutral fills and strokes for black-and-white diagrams
 
 Zero third-party dependencies (Python stdlib only). Emits semantic `data-role` attributes
 compatible with `audit_svg.py` and real-font verification in `render_svg.py`.
@@ -29,7 +29,7 @@ SUBTLE = "#94a3b8"
 BORDER = "#d4d4d8"
 GRID = "#cbd5e1"
 SURFACE = "#fafafa"
-SURFACE_ALT = "#eceef2"
+SURFACE_ALT = "#f3f4f6"
 HDR_BG = "#e5e7eb"
 
 # bw: Pure B&W monochrome tokens (CLRS / algorithm-textbook style)
@@ -40,13 +40,12 @@ BW_SOFT = "#e4e4e4"
 BW_GRID = "#a4a4a4"
 
 # color: Dual-accent textbook tokens (Hennessy & Patterson style)
-# Calibrated so even soft tints remain distinguishable (>= 6% luminance drop) in B&W print.
 BLUE = "#1d4ed8"
-BLUE_SOFT = "#e8efff"
-BLUE_MID = "#cfe2ff"
+BLUE_SOFT = "#f8faff"
+BLUE_MID = "#dbeafe"
 
 RED = "#b91c1c"
-RED_SOFT = "#fde8e8"
+RED_SOFT = "#fef2f2"
 RED_MID = "#fecaca"
 
 # semantic: Cross-modal semantic tokens (low-saturation pastel fills + dark inks)
@@ -57,9 +56,9 @@ CYAN = "#0369a1"
 CYAN_SOFT = "#dbeafe"
 
 AMBER = "#a16207"
-AMBER_SOFT = "#fbeab5"
+AMBER_SOFT = "#fef3c7"
 
-VOID_BG = "#eceef2"
+VOID_BG = "#f3f4f6"
 VOID_BR = "#64748b"
 VOID_TXT = "#475569"
 
@@ -347,7 +346,7 @@ def _monochrome(svg):
 
 
 class SvgDoc:
-    """Layered SVG builder with print-calibrated typography and audit roles.
+    """Layered SVG builder with typography scaled to placement width and audit roles.
 
     Z-order from bottom to top:
       bg -> grid -> wires -> nodes -> fg_wires -> junctions -> texts
@@ -503,7 +502,7 @@ class SvgDoc:
         )
 
     # ==========================================================================
-    # Typography (Print-Calibrated)
+    # Typography (Placement Width)
     # ==========================================================================
     def _calib_size(self, size, auto_scale=True):
         if not auto_scale:
@@ -712,7 +711,7 @@ class SvgDoc:
             "hw":     (PAPER,       INK,    1.65, None,  INK),
             "reg":    (SURFACE_ALT, INK,    1.60, None,  INK),
             "ctrl":   (BLUE_SOFT,   BLUE,   1.60, None,  BLUE),
-            "blue":   (BLUE_MID,    BLUE,   1.65, None,  BLUE),
+            "blue":   (BLUE_SOFT,   BLUE,   1.65, None,  BLUE),
             "red":    (RED_SOFT,    RED,    1.60, None,  RED),
             "green":  (GREEN_SOFT,  INK,    1.55, None,  INK),
             "amber":  (AMBER_SOFT,  INK,    1.55, None,  INK),
@@ -763,7 +762,7 @@ class SvgDoc:
 
         cols: list of (width, header_label)
         rows: list of sequences of cell strings (length == len(cols))
-        highlight_rows: dict {row_idx: (bg_fill, text_color)}
+        highlight_rows: dict {row_idx: (bg_fill, text_color)}. Selected rows use bold text.
         Returns dict with total bbox and per-row center Ys.
         """
         highlight_rows = highlight_rows or {}
@@ -781,11 +780,11 @@ class SvgDoc:
             row_cys.append(ry + row_h / 2.0)
             is_dots = all(str(v).strip() in ("⋮", "...", "…") for v in rv)
             bg_fill, t_col = highlight_rows.get(ri, (PAPER, MUTED if is_dots else INK))
-            bold = ri in highlight_rows
+            row_weight = 700 if ri in highlight_rows else self._body_weight
             cx = x
             for ci, (cw, _) in enumerate(cols):
                 self.rect(self.nodes, cx, ry, cw, row_h, fill=bg_fill, stroke=INK, sw=1.15, role="box")
-                self.txt(cx + cw / 2.0, ry + row_h * 0.65, rv[ci], size=cell_size, weight=700 if bold else self._body_weight, color=t_col, align="middle", mono=mono)
+                self.txt(cx + cw / 2.0, ry + row_h * 0.65, rv[ci], size=cell_size, weight=row_weight, color=t_col, align="middle", mono=mono)
                 cx += cw
         total_h = hdr_h + len(rows) * row_h
         return {"x": x, "y": y, "w": total_w, "h": total_h, "row_cys": row_cys, "col_xs": col_xs}
@@ -833,7 +832,7 @@ class SvgDoc:
             elif style == "soft":
                 fill, stroke, tcol, bold = BW_SOFT, BW_INK, BW_INK, True
             elif style == "blue":
-                fill, stroke, tcol, bold = BLUE_MID, BLUE, BLUE, True
+                fill, stroke, tcol, bold = BLUE_SOFT, BLUE, BLUE, True
             elif style == "green":
                 fill, stroke, tcol, bold = GREEN_SOFT, INK, INK, True
             elif style == "amber":

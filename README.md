@@ -10,7 +10,7 @@
 
 **TLB 地址转换** · [查看生成脚本](examples/demo_color_arch.py)
 
-顺着蓝色虚线可以找到索引选中的表项。黑色实线表示数据通路，红色点划线表示未命中后的回填。打印成灰度图时，仍可通过线型区分三条路径。
+顺着蓝色虚线可以找到索引选中的表项。黑色实线表示数据通路，红色点划线表示未命中后的回填。
 
 ## 作为 Skill 使用
 
@@ -30,7 +30,7 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 > 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图
 
-如果已有论文段落或草图，可以一并提供。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出与灰度预览)。
+如果已有论文段落或草图，可以一并提供。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
 
 ## 运行 Python 示例
 
@@ -55,13 +55,13 @@ python scripts/check.py examples/demo_bw_graph.py out_bw.svg --skip-render --str
 
 [查看黑白算法图生成脚本](examples/demo_bw_graph.py)
 
-### 导出与灰度预览
+### 导出 PNG 和 PDF
 
 安装 Playwright 后，脚本会尝试使用本机的 Chrome、Edge 或 Playwright Chromium。若没有可用的浏览器，可运行 `python -m playwright install chromium`。
 
 ```bash
 python -m pip install playwright
-python scripts/check.py examples/demo_color_arch.py out_tlb.svg --fit --pdf --gray --strict
+python scripts/check.py examples/demo_color_arch.py out_tlb.svg --fit --pdf --strict
 ```
 
 | 输出文件 | 用途 |
@@ -69,7 +69,6 @@ python scripts/check.py examples/demo_color_arch.py out_tlb.svg --fit --pdf --gr
 | `out_tlb.svg` | 可编辑的矢量原图 |
 | `out_tlb.png` | 默认 2 倍分辨率，适合 Word、PPT 和 Markdown |
 | `out_tlb.pdf` | 矢量插图，适合 LaTeX 和论文排版 |
-| `out_tlb_gray.png` | 检查黑白打印时的线型、文字与高亮行 |
 
 对已有的 SVG，直接传入文件路径即可。
 
@@ -95,27 +94,29 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ![五级流水线中寄存器依赖、数据前递和加载后使用引起的停顿](assets/pipeline-hazard.png)
 
-## 选择布局和印刷样式
+## 选择布局和配色
 
 **逻辑与可理解性 > 技术正确性 > 视觉清晰度 > 风格一致性 > 装饰性**
 
-[布局参考](references/diagram-archetypes.md) 整理了 10 类常见图形。可以根据内容组合布局或自行设计。配色模式有黑白（`bw`）、蓝红双色（`color`）和多色区分依赖关系（`semantic`）。
+[布局参考](references/diagram-archetypes.md) 整理了 10 类常见图形。可以根据内容组合布局或自行设计。
+
+默认优先使用内置配色（`color`），用中性色画主体，蓝色突出重点或控制路径，红色标记反馈或异常。需要追踪多条依赖关系时，选用绿、青、琥珀色（`semantic`）。指定黑白风格时使用 `bw`。
 
 | 想表达的关系 | 适用图形 | 建议配色 |
 | --- | --- | --- |
-| 算法执行前后有什么变化 | 多栏对照、数组与矩阵追踪 | `bw` |
+| 算法执行前后有什么变化 | 多栏对照、数组与矩阵追踪 | `color` |
 | 地址怎样拆分、查询和转换 | 位域与查找表、内存或报文布局 | `color` |
-| 模块怎样协作 | 系统架构与数据通路、分层架构 | `color` 或 `bw` |
-| 哪个条件触发下一步 | 有限状态机、控制流程图 | `bw` 或 `color` |
-| 谁先执行、数据何时可用 | 流水线时空图、消息时序图 | `semantic` 或 `bw` |
+| 模块怎样协作 | 系统架构与数据通路、分层架构 | `color` |
+| 哪个条件触发下一步 | 有限状态机、控制流程图 | `color` |
+| 谁先执行、数据何时可用 | 流水线时空图、消息时序图 | `semantic` 或 `color` |
 
-论文插图可选 `font_profile="thesis"`，优先使用宋体和 Times New Roman。报告与课件可选 `"sans"`。实际字体取决于本机安装情况。渲染中文前请确保系统中有相应的中文字体。
+论文插图可选 `font_profile="thesis"`，优先使用宋体和 Times New Roman，配色独立选择。报告与课件可选 `"sans"`。实际字体取决于本机安装情况。渲染中文前请确保系统中有相应的中文字体。
 
-`print_mm` 是插图在文档中的目标宽度，默认 150 mm。检查器按这个宽度估算印刷字号，默认下限为 6.5 pt。如果插图最终只占 75 mm 宽，生成时就应设为 `print_mm=75`。提高 PNG 分辨率不会放大纸面上的文字。
+`print_mm` 表示插图在文档中的目标宽度，默认 150 mm。检查器按这个宽度估算字号，默认下限为 6.5 pt。
 
 ## 如何看检查结果
 
-[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和对比度等问题。启用浏览器渲染后，还会按实际字体测量文本边界。`--strict` 会将警告也计入失败。
+[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。启用浏览器渲染后，还会按实际字体测量文本边界。`--strict` 会将警告也计入失败。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -125,4 +126,4 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 [静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。旋转文字、嵌套变换和自定义路径可能导致误报或漏报。交稿前请按实际尺寸查看成图，并对照正文核实数据、连接关系和时序。
 
-[Skill 设计原则](SKILL.md) · [绘图 API 与检查规则](references/api.md) · [配色、字体与印刷尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)
+[Skill 设计原则](SKILL.md) · [绘图 API 与检查规则](references/api.md) · [配色、字体与尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)
