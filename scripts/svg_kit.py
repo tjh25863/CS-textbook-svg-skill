@@ -1,0 +1,1191 @@
+# -*- coding: utf-8 -*-
+"""General-purpose textbook & course-report SVG diagram builder.
+
+Supports three restrained, print-calibrated visual modes:
+  - bw (B&W Monochrome):   4 luminance levels + fill inversion / weight / dash encoding
+  - color (Dual-Accent): Ink skeleton + Textbook Blue (control/active) + Textbook Red (feedback/alert)
+  - semantic (Cross-Modal): Ink outlines + low-saturation semantic hues (Green / Cyan / Amber / Void)
+
+Zero third-party dependencies (Python stdlib only). Emits semantic `data-role` attributes
+compatible with `audit_svg.py` and real-font verification in `render_svg.py`.
+"""
+
+from html import escape
+import math
+from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
+
+# ==============================================================================
+# Palette Tokens
+# ==============================================================================
+PAPER = "#ffffff"
+
+# Neutral ink & surface scale (shared across Color & B&W modes)
+INK = "#111111"
+TEXT = "#262626"
+MUTED = "#525252"
+SUBTLE = "#94a3b8"
+BORDER = "#d4d4d8"
+GRID = "#cbd5e1"
+SURFACE = "#fafafa"
+SURFACE_ALT = "#eceef2"
+HDR_BG = "#e5e7eb"
+
+# bw: Pure B&W monochrome tokens (CLRS / algorithm-textbook style)
+BW_INK = "#161616"
+BW_MID = "#666666"
+BW_LIGHT = "#bdbdbd"
+BW_SOFT = "#e4e4e4"
+BW_GRID = "#a4a4a4"
+
+# color: Dual-accent textbook tokens (Hennessy & Patterson style)
+# Calibrated so even soft tints remain distinguishable (>= 6% luminance drop) in B&W print.
+BLUE = "#1d4ed8"
+BLUE_SOFT = "#e8efff"
+BLUE_MID = "#cfe2ff"
+
+RED = "#b91c1c"
+RED_SOFT = "#fde8e8"
+RED_MID = "#fecaca"
+
+# semantic: Cross-modal semantic tokens (low-saturation pastel fills + dark inks)
+GREEN = "#15803d"
+GREEN_SOFT = "#ccebd7"
+
+CYAN = "#0369a1"
+CYAN_SOFT = "#dbeafe"
+
+AMBER = "#a16207"
+AMBER_SOFT = "#fbeab5"
+
+VOID_BG = "#eceef2"
+VOID_BR = "#64748b"
+VOID_TXT = "#475569"
+
+WIRE_STYLES = {
+    # Color / Architecture / Circuit
+    "heavy":  (INK,      2.15, None,      "arr-ink",   "arr-ink-rev"),
+    "data":   (INK,      1.65, None,      "arr-ink",   "arr-ink-rev"),
+    "ctrl":   (BLUE,     1.55, "6 4",     "arr-blue",  "arr-blue-rev"),
+    "blue":   (BLUE,     1.70, None,      "arr-blue",  "arr-blue-rev"),
+    "fwd":    (RED,      1.75, "9 3 2 3", "arr-red",   "arr-red-rev"),
+    "red":    (RED,      1.65, None,      "arr-red",   "arr-red-rev"),
+    # Semantic multi-track (semantic)
+    "green":  (GREEN,    1.80, None,      "arr-green", "arr-green-rev"),
+    "cyan":   (CYAN,     1.80, None,      "arr-cyan",  "arr-cyan-rev"),
+    "amber":  (AMBER,    1.80, None,      "arr-amber", "arr-amber-rev"),
+    # Pure B&W diff & graph (bw)
+    "bw":     (BW_INK,   1.60, None,      "arr-bw",    "arr-bw-rev"),
+    "bw_new": (BW_INK,   2.25, None,      "arr-bw",    "arr-bw-rev"),
+    "bw_dash":(BW_INK,   1.55, "6 4",     "arr-bw",    "arr-bw-rev"),
+    "bw_mid": (BW_MID,   1.45, None,      "arr-mid",   "arr-mid-rev"),
+    "bw_del": (BW_MID,   1.25, "5 3.5",   "arr-mid",   "arr-mid-rev"),
+    "bw_old": (BW_LIGHT, 1.35, None,      "arr-light", "arr-light-rev"),
+    "bw_ref": (BW_LIGHT, 1.15, "2 3",     None,        None),
+    # Auxiliary / Grid
+    "aux":    (MUTED,    1.35, None,      "arr-muted", "arr-muted-rev"),
+    "grid":   (GRID,     0.95, "3 3",     None,        None),
+}
+
+
+# Marker geometry: refX inside the wide base (2.5 / 10) ensures triangle thickness
+# at the shaft termination is > 1.8x the thickest stroke, eliminating blunt/protruding tips.
+# Path endpoints are retracted by (10 - MARKER_REF_X)/10 * sz so the razor-sharp tip lands
+# on the requested coordinate for straight segments, approximately for curves.
+MARKER_REF_X = 2.5
+MARKER_SPECS = {
+    "arr-ink":   (INK,      7.8),
+    "arr-bw":    (BW_INK,   7.8),
+    "arr-blue":  (BLUE,     7.5),
+    "arr-red":   (RED,      7.5),
+    "arr-green": (GREEN,    7.5),
+    "arr-cyan":  (CYAN,     7.5),
+    "arr-amber": (AMBER,    7.5),
+    "arr-muted": (MUTED,    7.2),
+    "arr-mid":   (BW_MID,   7.4),
+    "arr-light": (BW_LIGHT, 7.2),
+}
+
+
+def _lerp(p, q, t):
+    return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+
+def _eval_quad(p0, p1, p2, t):
+    u = 1.0 - t
+    return (
+        u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
+        u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
+    )
+
+
+def _eval_cubic(p0, p1, p2, p3, t):
+    u = 1.0 - t
+    return (
+        u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0],
+        u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1],
+    )
+
+
+def _split_quad_prefix(p0, p1, p2, pull):
+    """Trim quadratic Bezier from its end by Euclidean distance `pull` via de Casteljau."""
+    lo, hi = 0.05, 1.0
+    for _ in range(18):
+        mid = 0.5 * (lo + hi)
+        pt = _eval_quad(p0, p1, p2, mid)
+        if math.hypot(pt[0] - p2[0], pt[1] - p2[1]) > pull:
+            lo = mid
+        else:
+            hi = mid
+    t = 0.5 * (lo + hi)
+    return _lerp(p0, p1, t), _eval_quad(p0, p1, p2, t)
+
+
+def _split_cubic_prefix(p0, p1, p2, p3, pull):
+    """Trim cubic Bezier from its end by Euclidean distance `pull` via de Casteljau."""
+    lo, hi = 0.5, 1.0
+    for _ in range(18):
+        mid = 0.5 * (lo + hi)
+        pt = _eval_cubic(p0, p1, p2, p3, mid)
+        if math.hypot(pt[0] - p3[0], pt[1] - p3[1]) > pull:
+            lo = mid
+        else:
+            hi = mid
+    t = 0.5 * (lo + hi)
+    q0 = _lerp(p0, p1, t)
+    m = _lerp(p1, p2, t)
+    q1 = _lerp(q0, m, t)
+    q2 = _eval_cubic(p0, p1, p2, p3, t)
+    return q0, q1, q2
+
+
+def _retract_path(d, pull_start=0.0, pull_end=0.0):
+    """Retract start/end of an SVG path (M/L/H/V/Q/C) so base-anchored arrowheads land exactly on tip.
+
+    Returns (new_d, orig_start, orig_end, start_stub_poly, end_stub_poly).
+    If a straight end segment is shorter than `pull`, returns an explicit tip polygon spec
+    (tip_x, tip_y, ux, uy) instead of flipping or overshooting the marker.
+    """
+    if pull_start <= 0.0 and pull_end <= 0.0:
+        return d, None, None, None, None
+
+    tokens = re.findall(r"[MLHVQCZmlhvqcz]|[-+]?\d*\.?\d+", d)
+    if any(t in "mlhvqc" for t in tokens):
+        return d, None, None, None, None
+
+    cmds = []  # list of [op, pts_list] where pts_list holds (x, y) tuples
+    i = 0
+    op = None
+    cx = cy = 0.0
+    while i < len(tokens):
+        t = tokens[i]
+        if t.isalpha():
+            op = t
+            i += 1
+            if op in ("Z", "z"):
+                cmds.append(["Z", []])
+            continue
+        if op == "M":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            cmds.append(["M", [(cx, cy)]])
+            op = "L"
+        elif op == "L":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            cmds.append(["L", [(cx, cy)]])
+        elif op == "H":
+            cx = float(tokens[i])
+            i += 1
+            cmds.append(["L", [(cx, cy)]])
+        elif op == "V":
+            cy = float(tokens[i])
+            i += 1
+            cmds.append(["L", [(cx, cy)]])
+        elif op == "Q":
+            c1 = (float(tokens[i]), float(tokens[i + 1]))
+            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
+            i += 4
+            cx, cy = p2
+            cmds.append(["Q", [c1, p2]])
+        elif op == "C":
+            c1 = (float(tokens[i]), float(tokens[i + 1]))
+            c2 = (float(tokens[i + 2]), float(tokens[i + 3]))
+            p3 = (float(tokens[i + 4]), float(tokens[i + 5]))
+            i += 6
+            cx, cy = p3
+            cmds.append(["C", [c1, c2, p3]])
+        else:
+            return d, None, None, None, None
+
+    draw_indices = [idx for idx, (c_op, _) in enumerate(cmds) if c_op in ("L", "Q", "C")]
+    if not draw_indices:
+        return d, None, None, None, None
+
+    def prev_pt(idx):
+        for k in range(idx - 1, -1, -1):
+            if cmds[k][1]:
+                return cmds[k][1][-1]
+        return (0.0, 0.0)
+
+    first_i, last_i = draw_indices[0], draw_indices[-1]
+    orig_start = prev_pt(first_i)
+    orig_end = cmds[last_i][1][-1]
+    start_poly = None
+    end_poly = None
+
+    # Retract end
+    if pull_end > 0.0:
+        p0 = prev_pt(last_i)
+        c_op, pts = cmds[last_i]
+        if c_op == "L":
+            p1 = pts[0]
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            seg_l = math.hypot(dx, dy)
+            if seg_l > pull_end + 0.5:
+                ux, uy = dx / seg_l, dy / seg_l
+                cmds[last_i][1] = [(p1[0] - ux * pull_end, p1[1] - uy * pull_end)]
+            elif seg_l > 1e-4:
+                ux, uy = dx / seg_l, dy / seg_l
+                end_poly = (p1[0], p1[1], ux, uy)
+                trim = min(seg_l, pull_end)
+                cmds[last_i][1] = [(p1[0] - ux * trim, p1[1] - uy * trim)]
+        elif c_op == "Q":
+            c1, p2 = pts
+            nc1, np2 = _split_quad_prefix(p0, c1, p2, pull_end)
+            cmds[last_i][1] = [nc1, np2]
+        elif c_op == "C":
+            c1, c2, p3 = pts
+            nc1, nc2, np3 = _split_cubic_prefix(p0, c1, c2, p3, pull_end)
+            cmds[last_i][1] = [nc1, nc2, np3]
+
+    # Retract start
+    if pull_start > 0.0:
+        p0 = prev_pt(first_i)
+        c_op, pts = cmds[first_i]
+        if c_op == "L":
+            p1 = pts[0]
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            seg_l = math.hypot(dx, dy)
+            if seg_l > pull_start + 0.5:
+                ux, uy = dx / seg_l, dy / seg_l
+                cmds[first_i - 1][1] = [(p0[0] + ux * pull_start, p0[1] + uy * pull_start)]
+            elif seg_l > 1e-4:
+                ux, uy = dx / seg_l, dy / seg_l
+                start_poly = (p0[0], p0[1], -ux, -uy)
+                trim = min(seg_l, pull_start)
+                cmds[first_i - 1][1] = [(p0[0] + ux * trim, p0[1] + uy * trim)]
+        elif c_op == "Q":
+            c1, p2 = pts
+            nc1, np0 = _split_quad_prefix(p2, c1, p0, pull_start)
+            cmds[first_i - 1][1] = [np0]
+            cmds[first_i][1] = [nc1, p2]
+        elif c_op == "C":
+            c1, c2, p3 = pts
+            nc2, nc1, np0 = _split_cubic_prefix(p3, c2, c1, p0, pull_start)
+            cmds[first_i - 1][1] = [np0]
+            cmds[first_i][1] = [nc1, nc2, p3]
+
+    out = []
+    for c_op, pts in cmds:
+        if c_op == "Z":
+            out.append("Z")
+        elif c_op in ("M", "L"):
+            out.append(f"{c_op}{pts[0][0]:.2f} {pts[0][1]:.2f}")
+        elif c_op == "Q":
+            out.append(f"Q{pts[0][0]:.2f} {pts[0][1]:.2f} {pts[1][0]:.2f} {pts[1][1]:.2f}")
+        elif c_op == "C":
+            out.append(
+                f"C{pts[0][0]:.2f} {pts[0][1]:.2f}, {pts[1][0]:.2f} {pts[1][1]:.2f}, {pts[2][0]:.2f} {pts[2][1]:.2f}"
+            )
+    return " ".join(out), orig_start, orig_end, start_poly, end_poly
+
+
+def _arrow_polygon_svg(tip_x, tip_y, ux, uy, sz, col):
+    """Explicit razor-sharp triangle polygon when a final stub is too short for marker retract."""
+    nx, ny = -uy, ux
+    bx, by = tip_x - ux * sz, tip_y - uy * sz
+    hw = sz * 0.35
+    p1 = (bx + nx * hw, by + ny * hw)
+    p2 = (bx - nx * hw, by - ny * hw)
+    return (
+        f'<polygon points="{p1[0]:.2f},{p1[1]:.2f} {tip_x:.2f},{tip_y:.2f} {p2[0]:.2f},{p2[1]:.2f}" '
+        f'fill="{col}" stroke="none" data-role="arrow-head"/>'
+    )
+
+
+def est_text_width(s, size, mono=False):
+    """Heuristic advance width in px for CJK + Latin strings (used for label pills)."""
+    w = 0.0
+    for ch in str(s):
+        if ord(ch) > 127 and ch not in "·—–×±≤≥≠←→↔⊕⋯⋮∞−":
+            w += size * 0.98
+        elif ch in "· ":
+            w += size * 0.42
+        else:
+            w += size * (0.60 if mono else 0.55)
+    return w
+
+
+def _monochrome(svg):
+    """Convert kit paints, including markers and hatches, without touching text or URL ids."""
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    root = ET.fromstring(svg)
+    for el in root.iter():
+        for attr in ("fill", "stroke", "stop-color"):
+            color = el.get(attr, "")
+            if not re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", color):
+                continue
+            h = color[1:]
+            if len(h) == 3:
+                h = "".join(c * 2 for c in h)
+            r, g, b = bytes.fromhex(h)
+            gray = round(0.2126 * r + 0.7152 * g + 0.0722 * b)
+            el.set(attr, "#" + f"{gray:02x}" * 3)
+    return ET.tostring(root, encoding="unicode") + "\n"
+
+
+class SvgDoc:
+    """Layered SVG builder with print-calibrated typography and audit roles.
+
+    Z-order from bottom to top:
+      bg -> grid -> wires -> nodes -> fg_wires -> junctions -> texts
+    """
+
+    FONT_PROFILES = {
+        "sans": (
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", monospace',
+        ),
+        "slides": (
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", monospace',
+        ),
+        "thesis": (
+            '"Times New Roman", "SimSun", "Songti SC", "Noto Serif CJK SC", serif',
+            'Consolas, "Courier New", "SimSun", monospace',
+        ),
+    }
+
+    def __init__(self, width=780, height=340, title="", desc="", print_mm=150, mode="color", font_profile="sans"):
+        self.w = width
+        self.h = height
+        self.title = title
+        self.desc = desc
+        self.print_mm = print_mm
+        self.mode = mode  # "color" | "bw" | "semantic"
+        self.font_profile = font_profile if font_profile in self.FONT_PROFILES else "sans"
+
+        thesis = self.font_profile == "thesis"
+        self._body_weight = 400 if thesis else 500
+        self._label_weight = 400 if thesis else 600
+        self._module_weight = 600 if thesis else 700
+        self._activations = []
+        self._messages = []
+        self.defs = []
+        self.bg = []
+        self.grid = []
+        self.wires = []
+        self.nodes = []
+        self.fg_wires = []
+        self.junctions = []
+        self.texts = []
+
+    def _base_defs(self):
+        m_lines = []
+        rev_ref = 10.0 - MARKER_REF_X
+        for mid, (col, sz) in MARKER_SPECS.items():
+            m_lines.append(
+                f'  <marker id="{mid}" viewBox="0 0 10 10" refX="{MARKER_REF_X}" refY="5" '
+                f'markerWidth="{sz}" markerHeight="{sz}" markerUnits="userSpaceOnUse" orient="auto">'
+                f'<path d="M0 1.5 L10 5 L0 8.5 Z" fill="{col}"/></marker>'
+            )
+            m_lines.append(
+                f'  <marker id="{mid}-rev" viewBox="0 0 10 10" refX="{rev_ref}" refY="5" '
+                f'markerWidth="{sz}" markerHeight="{sz}" markerUnits="userSpaceOnUse" orient="auto">'
+                f'<path d="M10 1.5 L0 5 L10 8.5 Z" fill="{col}"/></marker>'
+            )
+        extra = "\n".join(self.defs)
+        return (
+            "<defs>\n"
+            + "\n".join(m_lines)
+            + f"""
+  <pattern id="hatch-gray" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="7" height="7" fill="{SURFACE_ALT}"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#cbd5e1" stroke-width="1.8"/>
+  </pattern>
+  <pattern id="hatch-blue" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="7" height="7" fill="{BLUE_SOFT}"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#bfdbfe" stroke-width="1.8"/>
+  </pattern>
+  <pattern id="hatch-red" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="7" height="7" fill="{RED_SOFT}"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#fca5a5" stroke-width="1.6"/>
+  </pattern>
+  <pattern id="hatch-amber" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="7" height="7" fill="{AMBER_SOFT}"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#fcd34d" stroke-width="1.6"/>
+  </pattern>
+{extra}
+</defs>"""
+        )
+
+    def to_svg(self):
+        body_font, mono_font = self.FONT_PROFILES[self.font_profile]
+        out = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
+            f'viewBox="0 0 {self.w} {self.h}" data-print-mm="{self.print_mm}" '
+            f'data-font-profile="{self.font_profile}" role="img" aria-labelledby="title desc">',
+            f'<title id="title">{escape(self.title)}</title>',
+            f'<desc id="desc">{escape(self.desc or self.title)}</desc>',
+            self._base_defs(),
+            "<style>",
+            f'  text {{ font-family: {body_font}; }}',
+            f'  text.mono {{ font-family: {mono_font}; }}',
+            '  text.math { font-family: "Times New Roman", Georgia, Cambria, serif; font-style: italic; }',
+            "</style>",
+            f'<rect width="{self.w}" height="{self.h}" fill="{PAPER}" data-role="canvas-bg"/>',
+        ]
+        messages, labels = self._sequence_layers()
+        for layer in (self.bg, self.grid, self.wires, self.nodes, self.fg_wires, messages,
+                      self.junctions, self.texts, labels):
+            out.extend(layer)
+        out.append("</svg>\n")
+        svg = "\n".join(out)
+        return _monochrome(svg) if self.mode == "bw" else svg
+
+    def save(self, path):
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(self.to_svg(), encoding="utf-8")
+        return (p, self.w, self.h)
+
+    # ==========================================================================
+    # Low-Level Primitives
+    # ==========================================================================
+    def rect(self, layer, x, y, w, h, fill=PAPER, stroke=INK, sw=1.5, rx=0, dash=None, role=None, opacity=None):
+        d = f' stroke-dasharray="{dash}"' if dash else ""
+        r = f' rx="{rx}"' if rx else ""
+        rl = f' data-role="{role}"' if role else ""
+        op = f' fill-opacity="{opacity}"' if opacity is not None else ""
+        st = f' stroke="{stroke}" stroke-width="{sw}"' if stroke and stroke != "none" else ' stroke="none"'
+        layer.append(
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}"{r} fill="{fill}"{op}{st}{d}{rl}/>'
+        )
+
+    def poly(self, layer, pts, fill=PAPER, stroke=INK, sw=1.5, dash=None, role=None, join="round"):
+        if not isinstance(pts, str):
+            pts = " ".join(f"{px:.1f},{py:.1f}" for px, py in pts)
+        d = f' stroke-dasharray="{dash}"' if dash else ""
+        rl = f' data-role="{role}"' if role else ""
+        st = f' stroke="{stroke}" stroke-width="{sw}"' if stroke and stroke != "none" else ' stroke="none"'
+        layer.append(f'<polygon points="{pts}" fill="{fill}"{st} stroke-linejoin="{join}"{d}{rl}/>')
+
+    def path(self, layer, d, fill="none", stroke=INK, sw=1.5, dash=None, role=None):
+        da = f' stroke-dasharray="{dash}"' if dash else ""
+        rl = f' data-role="{role}"' if role else ""
+        layer.append(
+            f'<path d="{d}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" stroke-linejoin="round"{da}{rl}/>'
+        )
+
+    def circle(self, layer, cx, cy, r, fill=PAPER, stroke=INK, sw=1.5, dash=None, role=None):
+        d = f' stroke-dasharray="{dash}"' if dash else ""
+        rl = f' data-role="{role}"' if role else ""
+        st = f' stroke="{stroke}" stroke-width="{sw}"' if stroke and stroke != "none" else ' stroke="none"'
+        layer.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{fill}"{st}{d}{rl}/>')
+
+    def line(self, layer, x1, y1, x2, y2, stroke=INK, sw=1.3, dash=None, role=None):
+        d = f' stroke-dasharray="{dash}"' if dash else ""
+        rl = f' data-role="{role}"' if role else ""
+        layer.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{stroke}" stroke-width="{sw}"{d}{rl}/>'
+        )
+
+    # ==========================================================================
+    # Typography (Print-Calibrated)
+    # ==========================================================================
+    def _calib_size(self, size, auto_scale=True):
+        if not auto_scale:
+            return size
+        col_pt = self.print_mm * 72.0 / 25.4
+        floor_px = 6.55 * self.w / col_pt
+        return round(max(size, floor_px), 2)
+
+    def txt(
+        self, x, y, s, size=13, weight=400, color=TEXT, align="start",
+        mono=False, math=False, cls="", layer=None,
+        pill=False, pill_fill=PAPER, pill_opacity=0.94, auto_scale=True,
+    ):
+        sz = self._calib_size(size, auto_scale=auto_scale)
+        tgt = self.texts if layer is None else layer
+        c = cls or ("mono" if mono else ("math" if math else ""))
+        ca = f' class="{c}"' if c else ""
+        if pill:
+            w_est = est_text_width(s, sz, mono=mono)
+            px = x - w_est / 2 - 4 if align == "middle" else (x - w_est - 4 if align == "end" else x - 4)
+            tgt.append(
+                f'<rect x="{px:.1f}" y="{y - sz * 0.88:.1f}" width="{w_est + 8:.1f}" height="{sz * 1.20:.1f}" '
+                f'fill="{pill_fill}" fill-opacity="{pill_opacity}" stroke="none" data-role="pill"/>'
+            )
+        tgt.append(
+            f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{align}" font-size="{sz}" '
+            f'font-weight="{weight}" fill="{color}"{ca}>{escape(str(s))}</text>'
+        )
+
+    def rich_txt(self, x, y, spans, size=12, align="start", mono=True, layer=None, auto_scale=True):
+        """Render multi-styled inline spans: list of (text, color, bold, underline)."""
+        sz = self._calib_size(size, auto_scale=auto_scale)
+        tgt = self.texts if layer is None else layer
+        ca = ' class="mono"' if mono else ""
+        parts = []
+        for item in spans:
+            t = item[0]
+            col = item[1] if len(item) > 1 else TEXT
+            bold = item[2] if len(item) > 2 else False
+            ul = item[3] if len(item) > 3 else False
+            fw = f' font-weight="{700 if bold else self._body_weight}"'
+            td = ' text-decoration="underline"' if ul else ""
+            parts.append(f'<tspan fill="{col}"{fw}{td}>{escape(str(t))}</tspan>')
+        tgt.append(
+            f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{align}" font-size="{sz}"{ca}>{"".join(parts)}</text>'
+        )
+
+    # ==========================================================================
+    # Wires, Orthogonal Paths, Curved Graph/FSM Edges & Self-Loops
+    # ==========================================================================
+    def wire(self, d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None):
+        tgt = layer if layer is not None else (self.fg_wires if fg else self.wires)
+        col, default_w, default_dash, mk, mk_rev = WIRE_STYLES.get(kind, WIRE_STYLES["data"])
+        width = sw if sw is not None else default_w
+        use_dash = dash if dash is not None else default_dash
+        da = f' stroke-dasharray="{use_dash}"' if use_dash else ""
+
+        sz_end = MARKER_SPECS[mk][1] if (arrow and mk and mk in MARKER_SPECS) else 0.0
+        sz_start = MARKER_SPECS[mk][1] if (arrow_start and mk and mk in MARKER_SPECS) else 0.0
+        ext_ratio = (10.0 - MARKER_REF_X) / 10.0
+        pull_end = sz_end * ext_ratio
+        pull_start = sz_start * ext_ratio
+
+        drawn_d, orig_s, orig_e, s_poly, e_poly = _retract_path(d, pull_start=pull_start, pull_end=pull_end)
+
+        me = f' marker-end="url(#{mk})"' if (arrow and mk and e_poly is None) else ""
+        ms = f' marker-start="url(#{mk_rev})"' if (arrow_start and mk_rev and s_poly is None) else ""
+        tip_attrs = ""
+        if arrow and orig_e is not None:
+            tip_attrs += f' data-tip-end="{orig_e[0]:.2f},{orig_e[1]:.2f}"'
+        if arrow_start and orig_s is not None:
+            tip_attrs += f' data-tip-start="{orig_s[0]:.2f},{orig_s[1]:.2f}"'
+        rl = role or f"wire-{kind}"
+        tgt.append(
+            f'<path d="{drawn_d}" fill="none" stroke="{col}" stroke-width="{width}" '
+            f'stroke-linecap="butt" stroke-linejoin="round"{da}{ms}{me} data-role="{rl}"{tip_attrs}/>'
+        )
+        if e_poly is not None:
+            tgt.append(_arrow_polygon_svg(e_poly[0], e_poly[1], e_poly[2], e_poly[3], sz_end, col))
+        if s_poly is not None:
+            tgt.append(_arrow_polygon_svg(s_poly[0], s_poly[1], s_poly[2], s_poly[3], sz_start, col))
+
+    def ortho_wire(self, pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False):
+        """Draw an orthogonal/polyline wire through a sequence of (x, y) waypoints."""
+        d = "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in pts)
+        self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, fg=fg)
+        if start_dot and pts:
+            self.dot(pts[0][0], pts[0][1], kind=kind, r=2.8, tap=True)
+
+    def dot(self, x, y, kind="data", r=3.0, tap=False):
+        col = WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+        rl = "tap-dot" if tap else "dot"
+        self.junctions.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{col}" data-role="{rl}"/>')
+
+    def edge(
+        self, p1, p2, kind="bw", arrow=True, arrow_start=False,
+        trim1=0.0, trim2=0.0, bend=0.0, sw=None, dash=None, fg=False,
+        label=None, label_offset=(0, 0), label_size=12, label_color=None,
+        label_weight=None, label_mono=False, label_math=False, label_pill=False,
+    ):
+        """Connect two points (e.g. graph/FSM node centers) with exact boundary trimming and optional arc bend."""
+        x1, y1 = p1
+        x2, y2 = p2
+        dx, dy = x2 - x1, y2 - y1
+        dist = math.hypot(dx, dy)
+        if dist < 1e-6:
+            return
+        ux, uy = dx / dist, dy / dist
+        if abs(bend) < 1e-6:
+            sx, sy = x1 + ux * trim1, y1 + uy * trim1
+            ex, ey = x2 - ux * trim2, y2 - uy * trim2
+            d = f"M{sx:.1f} {sy:.1f} L{ex:.1f} {ey:.1f}"
+            lx, ly = (sx + ex) / 2.0, (sy + ey) / 2.0
+        else:
+            nx, ny = -uy, ux
+            cx = (x1 + x2) / 2.0 + nx * (bend * dist)
+            cy = (y1 + y2) / 2.0 + ny * (bend * dist)
+            d1 = math.hypot(cx - x1, cy - y1) or 1.0
+            d2 = math.hypot(x2 - cx, y2 - cy) or 1.0
+            sx, sy = x1 + (cx - x1) / d1 * trim1, y1 + (cy - y1) / d1 * trim1
+            ex, ey = x2 - (x2 - cx) / d2 * trim2, y2 - (y2 - cy) / d2 * trim2
+            d = f"M{sx:.1f} {sy:.1f} Q{cx:.1f} {cy:.1f} {ex:.1f} {ey:.1f}"
+            lx = 0.25 * sx + 0.5 * cx + 0.25 * ex
+            ly = 0.25 * sy + 0.5 * cy + 0.25 * ey
+
+        self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, dash=dash, fg=fg)
+        if label is not None:
+            col = label_color or WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+            self.txt(
+                lx + label_offset[0], ly + label_offset[1], label,
+                size=label_size, weight=self._label_weight if label_weight is None else label_weight,
+                color=col, align="middle",
+                mono=label_mono, math=label_math, pill=label_pill,
+            )
+
+    def self_loop(
+        self, cx, cy, r, angle_deg=90, spread_deg=26, loop_size=46,
+        kind="data", arrow=True, sw=None,
+        label=None, label_gap=16, label_size=12, label_color=None, label_mono=True,
+    ):
+        """Draw a clean cubic Bezier self-loop on a circular state/graph node."""
+        a_start = math.radians(angle_deg + spread_deg)
+        a_end = math.radians(angle_deg - spread_deg)
+        sx, sy = cx + math.cos(a_start) * (r + 1.2), cy + math.sin(a_start) * (r + 1.2)
+        ex, ey = cx + math.cos(a_end) * (r + 2.2), cy + math.sin(a_end) * (r + 2.2)
+
+        c1_ang = math.radians(angle_deg + spread_deg * 1.55)
+        c2_ang = math.radians(angle_deg - spread_deg * 1.55)
+        c_rad = r + loop_size * 1.15
+        c1x, c1y = cx + math.cos(c1_ang) * c_rad, cy + math.sin(c1_ang) * c_rad
+        c2x, c2y = cx + math.cos(c2_ang) * c_rad, cy + math.sin(c2_ang) * c_rad
+
+        d = f"M{sx:.1f} {sy:.1f} C{c1x:.1f} {c1y:.1f}, {c2x:.1f} {c2y:.1f}, {ex:.1f} {ey:.1f}"
+        self.wire(d, kind=kind, arrow=arrow, sw=sw)
+
+        if label is not None:
+            ax = 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * ex
+            ay = 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ey
+            rad = math.radians(angle_deg)
+            lx = ax + math.cos(rad) * label_gap
+            ly = ay + math.sin(rad) * label_gap + (4 if math.sin(rad) >= 0 else 0)
+            col = label_color or WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+            self.txt(lx, ly, label, size=label_size, weight=self._label_weight, color=col, align="middle", mono=label_mono)
+
+    def panel_arrow(self, cx, cy, length=24, kind="bw_mid"):
+        """Minimalist inter-panel transition arrow (`->`) for multi-stage progressions."""
+        self.wire(f"M{cx - length / 2:.1f} {cy:.1f} H{cx + length / 2:.1f}", kind=kind, arrow=True, sw=1.7)
+
+    # ==========================================================================
+    # Panels, Containers & Headers
+    # ==========================================================================
+    def domain_panel(self, x, y, w, h, title=None, tag=None, tone="white", dash=None, rx=0, title_size=13, tag_size=12):
+        tones = {
+            "white": (PAPER, SUBTLE, INK, MUTED),
+            "side":  (SURFACE, SUBTLE, INK, MUTED),
+            "blue":  (BLUE_SOFT, BLUE, BLUE, BLUE),
+            "bw":    (PAPER, BW_GRID, BW_INK, BW_MID),
+        }
+        fill, stroke, tcol, rcol = tones.get(tone, tones["white"])
+        self.rect(self.bg, x, y, w, h, fill=fill, stroke=stroke, sw=1.2, rx=rx, dash=dash, role="group")
+        if title:
+            self.txt(x + 12, y + 22, title, size=title_size, weight=self._module_weight, color=tcol)
+        if tag:
+            self.txt(x + w - 12, y + 21, tag, size=tag_size, weight=self._label_weight, color=rcol, align="end", mono=True)
+
+    def panel_header(self, cx, y, title, size=14.5, color=None):
+        """Borderless floating sub-panel title for multi-panel textbook diagrams."""
+        col = color or (BW_INK if self.mode == "bw" else INK)
+        self.txt(cx, y, title, size=size, weight=700, color=col, align="middle")
+
+    # ==========================================================================
+    # Universal Structural Blocks, Tables, Matrices, Arrays & Bit-Fields
+    # ==========================================================================
+    def clk_tick(self, cx, by, size=5.5, stroke=INK):
+        self.poly(
+            self.nodes,
+            f"{cx-size:.1f},{by:.1f} {cx:.1f},{by-size*1.25:.1f} {cx+size:.1f},{by:.1f}",
+            fill=PAPER, stroke=stroke, sw=1.25, role="clk",
+        )
+
+    def block(
+        self, x, y, w, h, title, sub=None, lines=None, kind="hw",
+        rx=0, clk=False, title_size=13, sub_size=12, line_size=12,
+    ):
+        styles = {
+            "hw":     (PAPER,       INK,    1.65, None,  INK),
+            "reg":    (SURFACE_ALT, INK,    1.60, None,  INK),
+            "ctrl":   (BLUE_SOFT,   BLUE,   1.60, None,  BLUE),
+            "blue":   (BLUE_MID,    BLUE,   1.65, None,  BLUE),
+            "red":    (RED_SOFT,    RED,    1.60, None,  RED),
+            "green":  (GREEN_SOFT,  INK,    1.55, None,  INK),
+            "amber":  (AMBER_SOFT,  INK,    1.55, None,  INK),
+            "muted":  (SURFACE,     SUBTLE, 1.35, "5 3", TEXT),
+            "bw":     (PAPER,       BW_INK, 1.55, None,  BW_INK),
+            "bw_alt": (SURFACE_ALT, BW_INK, 1.55, None,  BW_INK),
+            "bw_inv": (BW_INK,      BW_INK, 1.55, None,  PAPER),
+        }
+        fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
+        self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
+        cx = x + w / 2.0
+        usable_h = h - (10 if clk else 0)
+        n_lines = len(lines) if lines else 0
+        if not sub and not lines:
+            self.txt(cx, y + usable_h / 2.0 + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+        else:
+            line_step = line_size + 5.5
+            content_h = title_size + (sub_size + 5.5 if sub else 0) + (8 + n_lines * line_step if n_lines else 0)
+            # Center a title/subtitle pair even in compact headers. A fixed first
+            # baseline of 18 px pushes descenders into the border at height 36.
+            baseline = (usable_h - content_h) / 2.0 + title_size * 0.84
+            cur_y = y + (max(18, baseline) if n_lines else baseline)
+            self.txt(cx, cur_y, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            if sub:
+                cur_y += sub_size + 5.5
+                scol = PAPER if kind == "bw_inv" else MUTED
+                self.txt(cx, cur_y, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=True)
+            if lines:
+                div_y = cur_y + 7.0
+                self.line(self.nodes, x + 8, div_y, x + w - 8, div_y, stroke=BORDER, sw=0.9, role="divider")
+                cur_y = div_y + line_size + 4.5
+                for item in lines:
+                    if isinstance(item, tuple):
+                        s, col, is_mono = item[0], item[1], (item[2] if len(item) > 2 else False)
+                    else:
+                        s, col, is_mono = item, PAPER if kind == "bw_inv" else TEXT, False
+                    self.txt(cx, cur_y, s, size=line_size, weight=self._label_weight if is_mono else self._body_weight, color=col, align="middle", mono=is_mono)
+                    cur_y += line_step
+        if clk:
+            self.clk_tick(cx, y + h, size=5.5)
+
+    def table_block(
+        self, x, y, cols, rows, hdr_h=28, row_h=30,
+        header_fill=INK, header_text=PAPER, highlight_rows=None,
+        hdr_size=12, cell_size=12, mono=True,
+    ):
+        """Structured lookup table (BTB, Page Table, TLB, Symbol Table, Routing Table).
+
+        cols: list of (width, header_label)
+        rows: list of sequences of cell strings (length == len(cols))
+        highlight_rows: dict {row_idx: (bg_fill, text_color)}
+        Returns dict with total bbox and per-row center Ys.
+        """
+        highlight_rows = highlight_rows or {}
+        cx = x
+        col_xs = []
+        for cw, nm in cols:
+            self.rect(self.nodes, cx, y, cw, hdr_h, fill=header_fill, stroke=INK, sw=1.0, role="table_hdr")
+            self.txt(cx + cw / 2.0, y + hdr_h * 0.65, nm, size=hdr_size, weight=700, color=header_text, align="middle", mono=mono)
+            col_xs.append((cx, cx + cw))
+            cx += cw
+        total_w = cx - x
+        row_cys = []
+        for ri, rv in enumerate(rows):
+            ry = y + hdr_h + ri * row_h
+            row_cys.append(ry + row_h / 2.0)
+            is_dots = all(str(v).strip() in ("⋮", "...", "…") for v in rv)
+            bg_fill, t_col = highlight_rows.get(ri, (PAPER, MUTED if is_dots else INK))
+            bold = ri in highlight_rows
+            cx = x
+            for ci, (cw, _) in enumerate(cols):
+                self.rect(self.nodes, cx, ry, cw, row_h, fill=bg_fill, stroke=INK, sw=1.15, role="box")
+                self.txt(cx + cw / 2.0, ry + row_h * 0.65, rv[ci], size=cell_size, weight=700 if bold else self._body_weight, color=t_col, align="middle", mono=mono)
+                cx += cw
+        total_h = hdr_h + len(rows) * row_h
+        return {"x": x, "y": y, "w": total_w, "h": total_h, "row_cys": row_cys, "col_xs": col_xs}
+
+    def matrix(
+        self, x, y, cell_size, row_labels, col_labels, values,
+        shade_pred=None, shade_fill=BW_SOFT, border_color=BW_GRID, label_color=BW_MID,
+        text_size=13, label_size=13,
+    ):
+        """Crisp textbook matrix (distance / adjacency / DP matrix) with outer row/col indices."""
+        n_rows, n_cols = len(row_labels), len(col_labels)
+        for j, cl in enumerate(col_labels):
+            self.txt(x + (j + 0.5) * cell_size, y - 9, cl, size=label_size, weight=self._body_weight, color=label_color, align="middle")
+        for i, rl in enumerate(row_labels):
+            self.txt(x - 11, y + (i + 0.5) * cell_size + label_size * 0.35, rl, size=label_size, weight=self._body_weight, color=label_color, align="end")
+            for j in range(n_cols):
+                val = values[i][j]
+                shaded = shade_pred(i, j, val) if shade_pred else False
+                self.rect(
+                    self.nodes, x + j * cell_size, y + i * cell_size, cell_size, cell_size,
+                    fill=shade_fill if shaded else PAPER, stroke=border_color, sw=0.95, role="box",
+                )
+                self.txt(
+                    x + (j + 0.5) * cell_size, y + (i + 0.5) * cell_size + text_size * 0.35,
+                    val, size=text_size, weight=self._body_weight, color=BW_INK, align="middle",
+                )
+        return {"x": x, "y": y, "w": n_cols * cell_size, "h": n_rows * cell_size}
+
+    def array_strip(
+        self, x, y, cell_w, cell_h, values, indices=None,
+        highlight=None, rx=0, gap=0, val_size=14, idx_size=12,
+    ):
+        """Horizontal array / buffer / cache-line strip with optional indices above."""
+        highlight = highlight or {}
+        centers = []
+        for i, v in enumerate(values):
+            cx_left = x + i * (cell_w + gap)
+            cx_mid = cx_left + cell_w / 2.0
+            centers.append(cx_mid)
+            style = highlight.get(i)
+            if isinstance(style, tuple):
+                fill, stroke, tcol, bold = style
+            elif style == "inv":
+                fill, stroke, tcol, bold = BW_INK, BW_INK, PAPER, True
+            elif style == "soft":
+                fill, stroke, tcol, bold = BW_SOFT, BW_INK, BW_INK, True
+            elif style == "blue":
+                fill, stroke, tcol, bold = BLUE_MID, BLUE, BLUE, True
+            elif style == "green":
+                fill, stroke, tcol, bold = GREEN_SOFT, INK, INK, True
+            elif style == "amber":
+                fill, stroke, tcol, bold = AMBER_SOFT, INK, INK, True
+            else:
+                fill, stroke, tcol, bold = PAPER, INK, INK, False
+            self.rect(self.nodes, cx_left, y, cell_w, cell_h, fill=fill, stroke=stroke, sw=1.45, rx=rx, role="box")
+            self.txt(cx_mid, y + cell_h / 2.0 + val_size * 0.35, v, size=val_size, weight=700 if bold else self._body_weight, color=tcol, align="middle", mono=True)
+            if indices is not None and i < len(indices):
+                self.txt(cx_mid, y - 8, indices[i], size=idx_size, weight=self._body_weight, color=MUTED, align="middle", mono=True)
+        return centers
+
+    def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12):
+        """Proportional bit-field / packet-header / instruction-format strip.
+
+        fields: list of (width, bit_range_str, field_name[, value_str[, fill_color]])
+        """
+        cx = x
+        spans = []
+        for item in fields:
+            fw, bits_s, name = item[0], item[1], item[2]
+            val = item[3] if len(item) > 3 else ""
+            fl = item[4] if len(item) > 4 else PAPER
+            self.rect(self.nodes, cx, y, fw, h, fill=fl, stroke=INK, sw=1.5, role="box")
+            if bits_s:
+                self.txt(cx + fw / 2.0, y + bit_y_offset, bits_s, size=11.5, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+            if val:
+                self.txt(cx + fw / 2.0, y + h * 0.42, name, size=label_size, weight=700, color=INK, align="middle", mono=True)
+                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=val_size, weight=self._label_weight, color=BLUE, align="middle", mono=True)
+            else:
+                self.txt(cx + fw / 2.0, y + h / 2.0 + 4.5, name, size=label_size, weight=700, color=INK, align="middle", mono=True)
+            spans.append((cx, cx + fw))
+            cx += fw
+        return spans
+
+    def chevron(self, x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, tcol=INK, scol=MUTED, sw=1.4, title_size=12.5, sub_size=11.5):
+        if first:
+            pts = f"{x:.1f},{y:.1f} {x+w-tip:.1f},{y:.1f} {x+w:.1f},{y+h/2:.1f} {x+w-tip:.1f},{y+h:.1f} {x:.1f},{y+h:.1f}"
+            cx = x + (w - tip * 0.35) / 2.0
+        else:
+            pts = f"{x:.1f},{y:.1f} {x+w-tip:.1f},{y:.1f} {x+w:.1f},{y+h/2:.1f} {x+w-tip:.1f},{y+h:.1f} {x:.1f},{y+h:.1f} {x+tip:.1f},{y+h/2:.1f}"
+            cx = x + w / 2.0 + tip * 0.12
+        self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
+        if sub:
+            self.txt(cx, y + h * 0.43, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, y + h * 0.78, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=True)
+        else:
+            self.txt(cx, y + h / 2.0 + 4.5, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+
+    def span_bracket(self, x1, x2, y, label, above=True, color=INK, size=12, mono=False, sw=1.5):
+        tick = 5 if above else -5
+        self.line(self.nodes, x1 + 2, y, x2 - 2, y, stroke=color, sw=sw, role="bracket")
+        self.line(self.nodes, x1 + 2, y, x1 + 2, y + tick, stroke=color, sw=sw, role="bracket")
+        self.line(self.nodes, x2 - 2, y, x2 - 2, y + tick, stroke=color, sw=sw, role="bracket")
+        ty = y - 6 if above else y + size + 5
+        self.txt((x1 + x2) / 2.0, ty, label, size=size, weight=700, color=color, align="middle", mono=mono)
+
+    def break_mark(self, cx, y_top, y_bot, fill=PAPER, stroke=INK):
+        for yy in (y_top, y_bot):
+            self.rect(self.junctions, cx - 4.2, yy - 1.8, 8.4, 3.6, fill=fill, stroke="none", sw=0, role="break")
+            self.line(self.junctions, cx - 5, yy + 5, cx - 1, yy - 5, stroke=stroke, sw=1.6, role="break")
+            self.line(self.junctions, cx + 1, yy + 5, cx + 5, yy - 5, stroke=stroke, sw=1.6, role="break")
+
+    def break_mark_v(self, cy, x_left, x_right, fill=PAPER, stroke=INK):
+        for xx in (x_left, x_right):
+            self.rect(self.junctions, xx - 1.8, cy - 4.2, 3.6, 8.4, fill=fill, stroke="none", sw=0, role="break")
+            self.line(self.junctions, xx - 5, cy - 1, xx + 5, cy - 5, stroke=stroke, sw=1.6, role="break")
+            self.line(self.junctions, xx - 5, cy + 5, xx + 5, cy + 1, stroke=stroke, sw=1.6, role="break")
+
+    # ==========================================================================
+    # Graph, Tree & Finite State Machine Primitives
+    # ==========================================================================
+    def graph_node(self, cx, cy, r, label, style="white", sw=1.45, size=13, mono=False, bold=False):
+        styles = {
+            "white":    (PAPER,       BW_INK,  BW_INK),
+            "filled":   (BW_INK,      BW_INK,  PAPER),
+            "gray":     (SURFACE_ALT, BW_INK,  BW_INK),
+            "muted":    (PAPER,       BW_MID,  BW_MID),
+            "blue":     (BLUE_SOFT,   BLUE,    BLUE),
+            "blue_mid": (BLUE_MID,    BLUE,    BLUE),
+            "red":      (RED_SOFT,    RED,     RED),
+            "green":    (GREEN_SOFT,  GREEN,   INK),
+            "amber":    (AMBER_SOFT,  AMBER,   INK),
+        }
+        fill, stroke, tcol = styles.get(style, styles["white"])
+        self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=sw, role="node")
+        self.txt(cx, cy + size * 0.35, label, size=size, weight=700 if (bold or style == "filled") else self._body_weight, color=tcol, align="middle", mono=mono)
+
+    def fsm_node(self, cx, cy, r, code, label=None, style="white", double=False, code_size=14.5, label_size=12):
+        styles = {
+            "white":    (PAPER,       INK,  INK),
+            "gray":     (SURFACE_ALT, INK,  INK),
+            "blue":     (BLUE_SOFT,   BLUE, BLUE),
+            "blue_mid": (BLUE_MID,    BLUE, BLUE),
+            "red":      (RED_SOFT,    RED,  RED),
+            "green":    (GREEN_SOFT,  GREEN, GREEN),
+            "amber":    (AMBER_SOFT,  AMBER, AMBER),
+        }
+        fill, stroke, ccol = styles.get(style, styles["white"])
+        self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.8, role="node")
+        if double:
+            self.circle(self.nodes, cx, cy, r - 4.5, fill="none", stroke=stroke, sw=1.2, role="node_inner")
+        if label:
+            self.txt(cx, cy - 3, code, size=code_size, weight=700, color=ccol, align="middle", mono=True)
+            self.txt(cx, cy + 16, label, size=label_size, weight=self._label_weight, color=TEXT, align="middle")
+        else:
+            self.txt(cx, cy + code_size * 0.35, code, size=code_size, weight=700, color=ccol, align="middle", mono=True)
+
+    # ==========================================================================
+    # Space-Time / Execution Timeline Primitives
+    # ==========================================================================
+    def time_grid(self, x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label="时钟周期 →", axis_y=18):
+        """Top timeline axis + column headers + vertical dashed cycle gridlines."""
+        ax_x2 = x0 + n_cols * col_w + 4
+        self.wire(f"M{x0:.1f} {axis_y:.1f} H{ax_x2:.1f}", kind="aux", arrow=True, sw=1.25, layer=self.grid, role="axis")
+        if axis_label:
+            self.txt(x0 - 8, axis_y + 4, axis_label, size=12, weight=self._label_weight, color=MUTED, align="end")
+        col_labels = labels or [f"C{c}" for c in range(1, n_cols + 1)]
+        for i in range(n_cols + 1):
+            gx = x0 + i * col_w
+            self.line(self.grid, gx, top_y, gx, top_y + grid_h, stroke=GRID, sw=0.95, dash="3 3", role="wire-grid")
+            if i < n_cols:
+                self.txt(gx + col_w / 2.0, axis_y + 19, col_labels[i], size=12, weight=700, color=TEXT, align="middle", mono=True)
+
+    def stage_box(self, cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=INK, dashed=False, hatch=None):
+        x, y = cx - w / 2.0, cy - h / 2.0
+        use_fill = f"url(#{hatch})" if hatch else fill
+        self.rect(self.nodes, x, y, w, h, fill=use_fill, stroke=stroke, sw=1.35, dash="4 2.5" if dashed else None, role="box")
+        sz = 11.5 if len(label) >= 5 else 12.5
+        self.txt(cx, cy + 4.2, label, size=sz, weight=700, color=txt_color, align="middle", mono=True)
+        return {"left": (x, cy), "right": (x + w, cy), "top": (cx, y), "bottom": (cx, y + h)}
+
+    def split_cell(self, cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32):
+        """Half-shaded cell (e.g. write in 1st half-cycle, read in 2nd half-cycle)."""
+        x, y = cx - w / 2.0, cy - h / 2.0
+        self.rect(self.nodes, x, y, w, h, fill=PAPER, stroke="none", sw=0, role="shade")
+        if shade == "left":
+            self.rect(self.nodes, x, y, w / 2.0, h, fill=shade_fill, stroke="none", sw=0, role="shade")
+        elif shade == "right":
+            self.rect(self.nodes, cx, y, w / 2.0, h, fill=shade_fill, stroke="none", sw=0, role="shade")
+        if shade in ("left", "right"):
+            self.line(self.nodes, cx, y, cx, y + h, stroke=GRID, sw=0.85, role="divider")
+        self.rect(self.nodes, x, y, w, h, fill="none", stroke=INK, sw=1.35, role="box")
+        self.txt(cx, cy + 4.2, label, size=12.5, weight=700, color=INK, align="middle", mono=True)
+        return {"left": (x, cy), "right": (x + w, cy), "top": (cx, y), "bottom": (cx, y + h)}
+
+    # ==========================================================================
+    # Hardware / Circuit Symbols (MUX, ALU, Adder, Pipeline Reg, Gates)
+    # ==========================================================================
+    def pipe_reg(self, x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5):
+        self.rect(self.nodes, x, y, w, h, fill=SURFACE_ALT, stroke=INK, sw=1.7, role="box")
+        self.rect(self.nodes, x, y, w, 26, fill=INK, stroke=INK, sw=1.0, role="table_hdr")
+        self.txt(x + w / 2.0, y + 17.5, name, size=hdr_size, weight=700, color=PAPER, align="middle", mono=True)
+        if fields:
+            for idx, (fy, lbl) in enumerate(fields):
+                lines = (lbl,) if isinstance(lbl, str) else lbl
+                top_b = fy - (len(lines) - 1) * (field_size * 0.56)
+                if idx > 0:
+                    self.line(self.nodes, x + 3, top_b - field_size - 2, x + w - 3, top_b - field_size - 2, stroke=BORDER, sw=0.9, role="divider")
+                for li, line_s in enumerate(lines):
+                    if line_s:
+                        self.txt(x + w / 2.0, top_b + li * (field_size + 2.5), line_s, size=field_size, weight=self._label_weight, color=TEXT, align="middle", mono=True)
+        self.clk_tick(x + w / 2.0, y + h, size=5.5)
+
+    def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5):
+        ins = min(10, h * 0.16)
+        if orient == "right":
+            pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+ins:.1f} {x+w:.1f},{y+h-ins:.1f} {x:.1f},{y+h:.1f}"
+        elif orient == "left":
+            pts = f"{x:.1f},{y+ins:.1f} {x+w:.1f},{y:.1f} {x+w:.1f},{y+h:.1f} {x:.1f},{y+h-ins:.1f}"
+        elif orient == "down":
+            ins = min(10, w * 0.15)
+            pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y:.1f} {x+w-ins:.1f},{y+h:.1f} {x+ins:.1f},{y+h:.1f}"
+        else:
+            ins = min(10, w * 0.15)
+            pts = f"{x+ins:.1f},{y:.1f} {x+w-ins:.1f},{y:.1f} {x+w:.1f},{y+h:.1f} {x:.1f},{y+h:.1f}"
+        self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.65, role="box")
+        if inputs:
+            for pos, lbl in inputs:
+                if orient == "right":
+                    self.txt(x + 5, pos + 4, lbl, size=lbl_size, weight=700, color=RED, align="start", mono=True)
+                elif orient == "left":
+                    self.txt(x + w - 5, pos + 4, lbl, size=lbl_size, weight=700, color=RED, align="end", mono=True)
+                elif orient == "down":
+                    self.txt(pos, y + 14, lbl, size=lbl_size, weight=700, color=RED, align="middle", mono=True)
+                else:
+                    self.txt(pos, y + h - 5, lbl, size=lbl_size, weight=700, color=RED, align="middle", mono=True)
+        if title:
+            if title_in or orient in ("down", "up"):
+                tx = x + w * (0.64 if orient == "right" else (0.36 if orient == "left" else 0.5))
+                ty = y + h / 2.0 + (5 if orient != "down" else 7)
+                self.txt(tx, ty, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
+            else:
+                self.txt(x + w / 2.0, y - 7, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
+
+    def alu(self, x, y, w, h, title="ALU", sub=None, fill=PAPER):
+        sl = h * 0.17
+        ny1, ny2 = y + h * 0.36, y + h * 0.64
+        nx = x + w * 0.22
+        pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+sl:.1f} {x+w:.1f},{y+h-sl:.1f} {x:.1f},{y+h:.1f} {x:.1f},{ny2:.1f} {nx:.1f},{y+h/2:.1f} {x:.1f},{ny1:.1f}"
+        self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.7, role="box")
+        cx = x + w * 0.58
+        if sub:
+            self.txt(cx, y + h / 2.0 - 2, title, size=14, weight=self._module_weight, color=INK, align="middle", mono=True)
+            self.txt(cx, y + h / 2.0 + 16, sub, size=12, weight=self._label_weight, color=MUTED, align="middle")
+        else:
+            self.txt(cx, y + h / 2.0 + 4.5, title, size=13 if w < 56 else 15, weight=self._module_weight, color=INK, align="middle", mono=True)
+        return {"left": (x, y + h / 2.0), "right": (x + w, y + h / 2.0), "in1": (x, y + h * 0.22), "in2": (x, y + h * 0.78)}
+
+    def adder(self, x, y, w, h, label="+", sub=None):
+        ins = min(8, h * 0.15)
+        pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+ins:.1f} {x+w:.1f},{y+h-ins:.1f} {x:.1f},{y+h:.1f}"
+        self.poly(self.nodes, pts, fill=PAPER, stroke=INK, sw=1.65, role="box")
+        if sub:
+            self.txt(x + w * 0.52, y + h / 2.0 - 1, label, size=16, weight=700, color=INK, align="middle", mono=True)
+            self.txt(x + w * 0.52, y + h / 2.0 + 15, sub, size=11.5, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+        else:
+            self.txt(x + w * 0.52, y + h / 2.0 + 5, label, size=17, weight=700, color=INK, align="middle", mono=True)
+
+    def cmp_circle(self, cx, cy, r=18, sym="==", kind="ctrl"):
+        fill = BLUE_SOFT if kind == "ctrl" else (RED_SOFT if kind == "fwd" else PAPER)
+        stroke = BLUE if kind == "ctrl" else (RED if kind == "fwd" else INK)
+        self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.65, role="node")
+        self.txt(cx, cy + 4.5, sym, size=13, weight=700, color=stroke, align="middle", mono=True)
+
+    def and_gate(self, x, y, w=38, h=36, kind="ctrl"):
+        fill = BLUE_SOFT if kind == "ctrl" else PAPER
+        stroke = BLUE if kind == "ctrl" else INK
+        r = h / 2.0
+        d = f"M{x:.1f} {y:.1f} H{x+w-r:.1f} A{r:.1f} {r:.1f} 0 0 1 {x+w-r:.1f} {y+h:.1f} H{x:.1f} Z"
+        self.nodes.append(f'<path d="{d}" fill="{fill}" stroke="{stroke}" stroke-width="1.65" data-role="gate"/>')
+        self.txt(x + w * 0.43, y + h / 2.0 + 4.5, "&", size=14, weight=700, color=stroke, align="middle", mono=True)
+
+    # ==========================================================================
+    # Sequence Diagrams, Flowcharts & Layered Stacks
+    # ==========================================================================
+    def lifeline(self, cx, top_y, bot_y, title, sub=None, box_w=114, box_h=None, kind="hw"):
+        """Draw a lifeline with a 36 px header, or 44 px with a subtitle, unless overridden."""
+        if box_h is None:
+            box_h = 44 if sub else 36
+        self.block(cx - box_w / 2.0, top_y, box_w, box_h, title, sub=sub, kind=kind, title_size=13, sub_size=11.5)
+        self.line(self.grid, cx, top_y + box_h, cx, bot_y, stroke=SUBTLE, sw=1.25, dash="5 4", role="wire-grid")
+        return {"cx": cx, "top": top_y + box_h, "bot": bot_y}
+
+    def activation_bar(self, cx, y1, y2, w=12, fill=BLUE_SOFT, stroke=BLUE):
+        """Execution/active interval bar centered on a sequence-diagram lifeline."""
+        left, right = cx - w / 2.0, cx + w / 2.0
+        self._activations.append((left, right, y1, y2))
+        self.rect(self.nodes, left, y1, w, y2 - y1, fill=fill, stroke=stroke, sw=1.25, role="activation")
+
+    def seq_msg(self, x1, x2, y, label, kind="data", arrow=True, label_offset=-7,
+                size=12, mono=False, pill=True, *, snap=True, weight=None):
+        """Connect lifelines. At export, snap both ends to bars active at y."""
+        style = dict(size=size, weight=self._label_weight if weight is None else weight,
+                     color=WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0],
+                     align="middle", mono=mono, pill=pill)
+        self._messages.append((x1, x2, y, kind, arrow, snap, label, label_offset, style))
+
+    def _sequence_layers(self):
+        # Resolve against all bars regardless of creation order. Keep repeated exports idempotent.
+        wires, labels = [], []
+        for x1, x2, y, kind, arrow, snap, label, offset, style in self._messages:
+            if snap and x1 != x2:
+                forward = x1 < x2
+                start, end = sorted((x1, x2))
+                active = sorted((left, right) for left, right, top, bottom in self._activations
+                                if top <= y <= bottom)
+                for left, right in active:
+                    if left <= start <= right:
+                        start = right
+                for left, right in reversed(active):
+                    if left <= end <= right:
+                        end = left
+                if start >= end:
+                    raise ValueError(f"No space between activation bars for message {label!r} at y={y}")
+                x1, x2 = (start, end) if forward else (end, start)
+            self.wire(f"M{x1:.1f} {y:.1f} H{x2:.1f}", kind=kind, arrow=arrow, layer=wires)
+            if label:
+                self.txt((x1 + x2) / 2.0, y + offset, label, layer=labels, **style)
+        return wires, labels
+
+    def diamond(self, cx, cy, w, h, title, sub=None, kind="ctrl", title_size=12.5, sub_size=11.5):
+        """Decision diamond for flowcharts; returns anchor coordinates."""
+        styles = {
+            "hw":   (PAPER,       INK,    1.6, INK),
+            "ctrl": (BLUE_SOFT,   BLUE,   1.6, BLUE),
+            "red":  (RED_SOFT,    RED,    1.6, RED),
+            "bw":   (PAPER,       BW_INK, 1.55, BW_INK),
+            "bw_alt": (SURFACE_ALT, BW_INK, 1.55, BW_INK),
+        }
+        fill, stroke, sw, tcol = styles.get(kind, styles["ctrl"])
+        pts = f"{cx:.1f},{cy-h/2:.1f} {cx+w/2:.1f},{cy:.1f} {cx:.1f},{cy+h/2:.1f} {cx-w/2:.1f},{cy:.1f}"
+        self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
+        if sub:
+            self.txt(cx, cy - 2, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, cy + sub_size + 3, sub, size=sub_size, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+        else:
+            self.txt(cx, cy + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+        return {
+            "top": (cx, cy - h / 2.0),
+            "bottom": (cx, cy + h / 2.0),
+            "left": (cx - w / 2.0, cy),
+            "right": (cx + w / 2.0, cy),
+        }
+
+    def layer_stack(self, x, y, w, layers, layer_h=40, gap=6, title_size=13, sub_size=11.5):
+        """Vertical protocol/architecture layer stack.
+
+        layers: list of (title,) or (title, sub) or (title, sub, kind).
+        Returns list of per-layer geometry dicts.
+        """
+        out = []
+        for i, item in enumerate(layers):
+            title = item[0]
+            sub = item[1] if len(item) > 1 else None
+            kind = item[2] if len(item) > 2 else "hw"
+            ly = y + i * (layer_h + gap)
+            self.block(x, ly, w, layer_h, title, sub=sub, kind=kind, title_size=title_size, sub_size=sub_size)
+            cy = ly + layer_h / 2.0
+            out.append({
+                "x": x, "y": ly, "w": w, "h": layer_h, "cy": cy,
+                "left": (x, cy), "right": (x + w, cy),
+                "top": (x + w / 2.0, ly), "bottom": (x + w / 2.0, ly + layer_h),
+            })
+        return out
+
+    # ==========================================================================
+    # Compact Inline Legend
+    # ==========================================================================
+    def legend_bar(self, items, y=18, right_x=None, show_cross=False):
+        """Compact borderless inline legend: items = list of (wire_kind, label)."""
+        if not items and not show_cross:
+            return
+        specs = []
+        for kind, lbl in items:
+            col = WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+            w_est = 36 + est_text_width(lbl, 12.5) + 18
+            specs.append((kind, lbl, col, w_est))
+        if show_cross:
+            specs.append(("cross", "无点交叉 / 实心相连", MUTED, 168))
+        total_w = sum(s[3] for s in specs)
+        rx = (self.w - 16) if right_x is None else right_x
+        lx = rx - total_w + 10
+        for st, lbl, col, w_est in specs:
+            if st == "cross":
+                self.line(self.bg, lx, y, lx + 12, y, stroke=INK, sw=1.3, role="legend")
+                self.line(self.bg, lx + 6, y - 6, lx + 6, y + 6, stroke=INK, sw=1.3, role="legend")
+                self.line(self.bg, lx + 20, y, lx + 32, y, stroke=INK, sw=1.3, role="legend")
+                self.line(self.bg, lx + 26, y - 6, lx + 26, y + 6, stroke=INK, sw=1.3, role="legend")
+                self.circle(self.bg, lx + 26, y, 2.3, fill=INK, stroke=INK, sw=0.5, role="legend")
+                self.txt(lx + 38, y + 4.5, lbl, size=11.5, color=MUTED)
+            else:
+                self.wire(f"M{lx:.1f} {y:.1f} H{lx+28:.1f}", kind=st, arrow=True, layer=self.bg, role="legend")
+                self.txt(lx + 34, y + 4.5, lbl, size=12, weight=self._label_weight, color=col)
+            lx += w_est

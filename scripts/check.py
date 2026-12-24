@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""One-command pipeline: generate SVG (from a Python script) -> audit -> render PNG/PDF/Gray.
+
+Usage:
+  python check.py my_diagram.py [out.svg] [--scale 2] [--pdf] [--gray] [--fit] [--pad 18] [--strict]
+  python check.py existing.svg [--scale 2] [--pdf] [--gray] [--fit] [--strict]
+"""
+
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from audit_svg import audit_many
+from render_svg import DomCheckError, RenderUnavailable, fit_path, render_batch
+
+
+def generate(src, dest):
+    """A fresh destination prevents a previous run from satisfying this one."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest.parent) as work:
+        staged = Path(work) / dest.name
+        subprocess.run([sys.executable, str(src), str(staged)], check=True)
+        if not staged.is_file() or ET.parse(staged).getroot().tag.split("}")[-1] != "svg":
+            raise ValueError("Generator did not write the requested SVG")
+        staged.replace(dest)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Generate (optional), audit, and render a textbook SVG diagram.")
+    ap.add_argument("source", help="Generator .py script or an existing .svg file")
+    ap.add_argument("output", nargs="?", help="Optional output .svg path (when source is a .py script)")
+    ap.add_argument("--scale", type=float, default=2.0, help="PNG scale factor (default: 2.0)")
+    ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum printed font size in pt (default: 6.5)")
+    ap.add_argument("--strict", action="store_true", help="Fail on advisory warnings as well as errors")
+    ap.add_argument("--pdf", action="store_true", help="Also export embedded-font vector .pdf")
+    ap.add_argument("--gray", action="store_true", help="Also export *_gray.png for B&W print verification")
+    ap.add_argument("--fit", action="store_true", help="Auto-crop SVG viewBox tightly to rendered content")
+    ap.add_argument("--in-place", action="store_true", help="With --fit, overwrite an existing SVG instead of writing *_fit.svg")
+    ap.add_argument("--pad", type=float, default=18.0, help="Outer padding in px for --fit (default: 18)")
+    ap.add_argument("--skip-render", action="store_true", help="Skip headless browser rendering")
+    args = ap.parse_args()
+
+    src = Path(args.source).resolve()
+    if not src.is_file():
+        print(f"[ERROR] File not found: {src}", file=sys.stderr)
+        sys.exit(1)
+
+    generating = src.suffix.lower() == ".py"
+    if not generating and (src.suffix.lower() != ".svg" or args.output):
+        ap.error("Use a .py generator with optional output.svg, or an existing .svg alone")
+    svg_path = src.with_suffix(".svg") if generating else src
+    if args.output:
+        svg_path = Path(args.output).resolve()
+    if svg_path.suffix.lower() != ".svg":
+        ap.error("Output must have the .svg extension")
+    if args.in_place and (generating or not args.fit):
+        ap.error("--in-place is for fitting an existing SVG")
+
+    rendered = False
+    dom_failed = False
+    partial = args.skip_render and (args.fit or args.pdf or args.gray)
+    try:
+        if generating:
+            print(f"=== GENERATE ({src.name} -> {svg_path}) ===", flush=True)
+            generate(src, svg_path)
+        if partial:
+            print("[SKIP-RENDER] --skip-render disables fitting and browser exports")
+        if not args.skip_render:
+            print(f"=== RENDER & DOM CHECK ({svg_path.name}) ===")
+            in_place = generating or args.in_place
+            try:
+                render_batch(
+                    [svg_path], scale=args.scale, check_dom=True, export_pdf=args.pdf,
+                    export_gray=args.gray, auto_fit=args.fit, fit_pad=args.pad, in_place=in_place,
+                )
+                rendered = True
+            except RenderUnavailable as exc:
+                print(f"[SKIP-RENDER] {exc}")
+                partial = True
+            except DomCheckError as exc:
+                print(f"[FAIL-DOM] {exc}", file=sys.stderr)
+                dom_failed = rendered = True
+            if rendered and args.fit:
+                svg_path = fit_path(svg_path, in_place)
+
+        print(f"=== AUDIT ({svg_path.name}) ===")
+        audit_errs = audit_many([svg_path], min_print_pt=args.min_pt, strict=args.strict)
+    except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    status = "FAIL" if audit_errs or dom_failed else ("PARTIAL" if partial else "PASS")
+    print(f"=== SUMMARY: {status} (audit_errs={audit_errs}, rendered={rendered}) ===")
+    sys.exit({"PASS": 0, "FAIL": 1, "PARTIAL": 2}[status])
+
+
+if __name__ == "__main__":
+    main()
