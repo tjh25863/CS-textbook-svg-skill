@@ -26,9 +26,9 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 ### 让 Agent 画一张图
 
-描述需求时，先说清楚**读者要从图中看懂什么**，再指定输出格式和版面宽度。下面是一条适用于支持 `$` 调用的 Agent 的提示词。
+如果 Agent 支持 `$` 调用，可以直接输入下面的提示词。
 
-> 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图，让读者看清客户端和服务器各在何时进入 `ESTABLISHED`。用斜箭头连接发送和接收时刻，两侧标出状态变化。箭头旁只保留标志位、序号和确认号。按 150 mm 宽排版，输出黑白 SVG 和 PDF。
+> 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图，标出双方各自进入 `ESTABLISHED` 的时刻，导出 150 mm 宽的黑白 SVG 和 PDF。
 
 如果已有论文段落或草图，可以一并提供。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出与灰度预览)。
 
