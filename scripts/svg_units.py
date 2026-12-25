@@ -19,6 +19,16 @@ def length(value):
     return float(number) * _UNITS[unit]
 
 
+def opacity(raw):
+    """Resolve numeric and percentage opacity. Keep unresolved CSS visible for review."""
+    value = raw.strip()
+    try:
+        level = float(value[:-1]) / 100 if value.endswith("%") else float(value)
+    except ValueError:
+        return 1.0
+    return max(0.0, min(1.0, level)) if math.isfinite(level) else 1.0
+
+
 def numbers(raw):
     return [float(v) for v in re.split(r"[\s,]+", raw.strip()) if v]
 
@@ -93,7 +103,7 @@ def visible_elements(root, warnings):
             return
         style = dict(pair.split(":", 1) for pair in el.get("style", "").split(";") if ":" in pair)
         el.attrib.update({k.strip(): v.strip() for k, v in style.items()})
-        if el.get("display") == "none" or el.get("opacity") == "0":
+        if el.get("display") == "none" or opacity(el.get("opacity", "1")) == 0:
             return
         for name, value in inherited.items():
             el.attrib.setdefault(name, value)

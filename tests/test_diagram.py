@@ -149,6 +149,46 @@ class AuditTests(unittest.TestCase):
             '<path data-role="wire-data" d="M100 90h20" data-tip-end="126,90"/>')
         self.assertFalse(errors or warnings)
 
+    def test_hidden_opacity(self):
+        small = '<text x="20" y="40" font-size="3">small</text>'
+        for value in ("0", "0.0", ".00", "0e0", "0%", "-0.1"):
+            with self.subTest(value=value):
+                errors, warnings, minimum, _ = self.write(f'<g opacity="{value}">{small}</g>')
+                self.assertFalse(errors or warnings)
+                self.assertEqual(minimum, 999)
+        self.assertFalse(self.write(small.replace("<text ", '<text style="opacity: 0.0" '))[0])
+        self.assertIn("PRINT-FONT", str(self.write(f'<g opacity="0.01">{small}</g>')[0]))
+
+    def test_contour_contrast(self):
+        text = '<text x="80" y="64" font-size="16" fill="#222">A</text>'
+        for shape in ('<rect rx="16" x="20" y="20" width="140" height="80"',
+                      '<polygon points="90,10 170,60 90,110 10,60"'):
+            with self.subTest(shape=shape):
+                dark = shape + ' fill="#111" data-role="box"/>'
+                errors, warnings, *_ = self.write(dark + text)
+                self.assertFalse(errors)
+                self.assertIn("LOW-CONTRAST", str(warnings))
+                self.assertNotIn("LOW-CONTRAST", str(self.write(dark + text.replace("#222","#fff"))[1]))
+        # The text center is in the bounding rectangle but outside the diamond.
+        self.assertFalse(self.write(dark + text.replace('x="80" y="64"', 'x="20" y="30"'))[1])
+        white = '<rect x="64" y="40" width="50" height="36" fill="#fff" data-role="box"/>'
+        self.assertFalse(self.write(dark + white + text)[1])
+        self.assertIn("LOW-CONTRAST", str(self.write(white + dark + text)[1]))
+
+    def test_bad_path_keeps_auditing(self):
+        errors, _, minimum, _ = self.write(
+            '<path id="broken" d="M0 0 X10 10"/><path d="M10 10 L20"/>'
+            '<text x="50" y="50" font-size="3">tiny</text><path d="M0 10H800"/>')
+        self.assertEqual(sum("INVALID-PATH" in e for e in errors),2)
+        self.assertIn("broken",str(errors))
+        self.assertIn("PRINT-FONT",str(errors))
+        self.assertIn("OUT-CANVAS",str(errors))
+        self.assertLess(minimum,6.5)
+        status, output = self.check()
+        self.assertEqual(status,1)
+        self.assertIn(b"INVALID-PATH",output)
+        self.assertIn(b"PRINT-FONT",output)
+
     def test_unresolved_layout(self):
         self.assertIn("SVG-LIMIT",str(self.write('<text x="20" y="20" font-size="1em">Label</text>')[1]))
         self.assertEqual(self.check()[0], 1)

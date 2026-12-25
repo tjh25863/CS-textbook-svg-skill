@@ -90,19 +90,19 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 更多效果图
 
-以下两张图仅作展示。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py) 和 [TLB 地址转换图](examples/demo_color_arch.py)。
+以下两张图来自「合意 Accord」课程设计，展示代码补全中的上下文检索与生成过程。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py) 和 [TLB 地址转换图](examples/demo_color_arch.py)。
 
-### 分支预测器 · BTB 查找
+### 补全上下文的检索与筛选
 
-从取指地址到下一条指令地址，图中可以分别追踪索引、标记比较、预测选择和分支回写。
+滑动窗口每次读取 24 行源码，向前移动 18 行。图中的灰色区域标出相邻片段重叠的 6 行。系统根据查询词为片段评分，排序去重后选取最多 5 段作为补全上下文。
 
-![BTB 查找、标记比较和下一条指令地址选择](assets/branch-predictor.png)
+![从直接依赖和已打开的同语言文件中筛选候选源码，分段评分后保留不超过 2500 个字符的补全上下文](assets/accord-context-retrieval.png)
 
-### 五级流水线 · 数据前递与停顿
+### 代码补全与 Transformer 解码器
 
-沿横轴读时钟周期，沿纵轴看指令顺序。绿色箭头标出前递路径，琥珀色箭头对应加载后使用的依赖。第 7 个周期的 `Bubble` 标出了停顿。
+对照图中首尾两行代码，可以看到模型如何根据“达到 25 °C 即偏高”的条件补出 `>=`。左侧展示逐个生成 token 的过程，右侧展开单层解码器的内部结构。
 
-![五级流水线中寄存器依赖、数据前递和加载后使用引起的停顿](assets/pipeline-hazard.png)
+![代码补全前后的比较运算符对照，以及解码器中的掩码自注意力、残差连接、层归一化和前馈网络](assets/accord-code-completion.png)
 
 ## 选择布局和配色
 

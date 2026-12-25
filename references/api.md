@@ -135,7 +135,7 @@ python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 
 ### `audit_svg.py` Checks
 
-Formulas participate in label checks as single groups. Geometry checks approximate curves and do not include every stroke, marker or filter effect.
+Formulas participate in label checks as single groups. Static checks skip elements and groups with zero numeric or percentage opacity, including inline styles. Geometry checks approximate curves and do not include every stroke, marker or filter effect.
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
 | `[TXT-TXT]` | Error | Two text elements overlap |
@@ -153,7 +153,8 @@ Formulas participate in label checks as single groups. Geometry checks approxima
 | `[PRINT-FONT]` | Error | Label size at `data-print-mm` `< --min-pt` (default `6.5 pt`) |
 | `[ARROW-CAP]` | Error | Arrowed wire uses `square`/`round` linecap or `refX` narrower than stroke |
 | `[ARROW-CRAMPED]` | Mixed | Very short fallback arrow is an error. A bent lead-in below 14 px is a warning |
-| `[LOW-CONTRAST]` | Warning | Similar hex text and box colors |
+| `[LOW-CONTRAST]` | Warning | Similar hex colors for text and the topmost filled rectangle, rounded rectangle or polygon behind its center |
+| `[INVALID-PATH]` | Error | Malformed path data. The audit skips that path and continues checking other elements |
 | `[SVG-LIMIT]` | Warning | Static review skipped or approximated unsupported layout features |
 | `[PROSE-WARN]` | Note | Long prose or a note prefix |
 | `[TEXT-PARAGRAPH]` | Note | Consecutive aligned labels may form a paragraph |
