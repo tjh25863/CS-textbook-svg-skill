@@ -17,6 +17,9 @@ Aim for diagrams that are technically accurate, easy to understand and visually 
 Respect the user's content, language, dimensions and formats. For revisions, preserve what the user wants to keep.
 
 - Identify the reader’s question, the essential objects and the relationships or steps that answer it. Leave detailed explanations to the surrounding text.
+- When planning figures for a report, use the available project code, report template and assignment requirements to spot what a diagram would clarify, especially how the system is structured and how it works. Choose the figure types, count and placement accordingly.
+- **Let the subject set the complexity.** Draw a detailed, interconnected figure when readers need to trace how several parts work together. Use grouping and clear routing to keep the full path readable at the intended size.
+- **Usually draw separate figures when no connectors run between panels.** Keep panels together when direct visual comparison or a shared axis makes the relationship clear. Draw only connections that exist in the subject.
 - **Build the geometry and connections first.** Use grouping and nesting for hierarchy, alignment for comparison, and spacing or position for sequence. Connect related parts directly when the link matters. Use arrows for directed relationships, with clear sources and targets.
 - **Choose shapes by meaning.** Start with familiar symbols from the subject area. When several forms work, choose the one that makes the relationships easiest to trace and gives labels and connections room. Keep similar roles visually consistent. Leave out a frame when alignment or spacing already groups the content clearly.
 - **Compose the figure as a whole.** Choose a canvas shape that fits the content. Use position, scale, contrast and whitespace to guide the eye. Avoid stretching components or wires to fill space.

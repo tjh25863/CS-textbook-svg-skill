@@ -8,7 +8,7 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Use for**: Algorithm transformations, graph/tree traversals, local-search operators, data-structure mutations (insert/delete/rotate), problem formulation pipelines.
 
 **Visual Formula**:
-- Arrange 2–4 borderless sub-panels left to right, each topped by a short floating `panel_header(cx, 24, "...")` (no enclosing boxes, no outer title).
+- Group stages of one transformation or views meant for direct comparison. Arrange them left to right when space allows, with short `panel_header(cx, 24, "...")` labels as needed.
 - Join sequential stages with minimalist `panel_arrow(mid_x, cy)`.
 - **Comparisons** work best with stable node positions unless movement itself illustrates the change.
 - Highlight the root, start or pivot with `graph_node(..., style="blue")`.
