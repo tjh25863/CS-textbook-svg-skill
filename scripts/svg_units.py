@@ -3,6 +3,16 @@
 import math
 import re
 
+DEFAULT_MIN_PT = 6.0
+_NAMED_PAINTS = {
+    "black": "#000", "silver": "#c0c0c0", "gray": "#808080", "white": "#fff",
+    "maroon": "#800000", "red": "#f00", "purple": "#800080", "fuchsia": "#f0f",
+    "green": "#008000", "lime": "#0f0", "olive": "#808000", "yellow": "#ff0",
+    "navy": "#000080", "blue": "#00f", "teal": "#008080", "aqua": "#0ff",
+    "orange": "#ffa500", "cyan": "#0ff", "magenta": "#f0f", "darkblue": "#00008b",
+    "darkgray": "#a9a9a9", "lightgray": "#d3d3d3", "dimgray": "#696969",
+    "slategray": "#708090", "darkslategray": "#2f4f4f", "whitesmoke": "#f5f5f5",
+}
 IDENTITY = (1, 0, 0, 1, 0, 0)
 _UNITS = {"": 1, "px": 1, "pt": 96/72, "pc": 16, "mm": 96/25.4,
           "cm": 96/2.54, "in": 96, "q": 96/101.6}
@@ -10,6 +20,37 @@ _INHERITED = {"font-size", "text-anchor", "fill", "fill-opacity", "stroke-width"
               "stroke-linecap", "visibility", "marker-start", "marker-end"}
 _LENGTHS = {"x", "y", "cx", "cy", "r", "rx", "ry", "width", "height", "stroke-width", "font-size",
             "x1", "y1", "x2", "y2"}
+
+
+def paint_luma(value):
+    """Approximate brightness of solid SVG colors on a 0–1 scale, or None if unresolved."""
+    raw = (value or "").strip().lower().replace("grey", "gray")
+    raw = _NAMED_PAINTS.get(raw, raw)
+    if re.fullmatch(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", raw):
+        digits = raw[1:]
+        if len(digits) == 3:
+            digits = "".join(c * 2 for c in digits)
+        r, g, b = bytes.fromhex(digits)
+    else:
+        match = re.fullmatch(r"rgb\(([^()]*)\)", raw)
+        if not match:
+            return None
+        body = match[1]
+        fields = body.split(",") if "," in body else body.split()
+        if len(fields) != 3:
+            return None
+        channels = []
+        for field in fields:
+            token = field.strip()
+            try:
+                n = float(token[:-1]) * 255 / 100 if token.endswith("%") else float(token)
+            except ValueError:
+                return None
+            if not math.isfinite(n):
+                return None
+            channels.append(max(0, min(n, 255)))
+        r, g, b = channels
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
 
 
 def length(value):

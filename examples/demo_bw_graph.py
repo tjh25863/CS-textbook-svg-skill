@@ -18,7 +18,7 @@ from svg_kit import SvgDoc, BW_INK, BW_MID, BW_SOFT
 
 
 def build_demo_bw(out_svg):
-    doc = SvgDoc(width=760, height=224, title="稀疏图、距离矩阵与可行回路示意", print_mm=150, mode="bw")
+    doc = SvgDoc(width=760, height=224, title="稀疏图、边权矩阵与可行回路示意", print_mm=150, mode="bw")
 
     # Shared relative geometry for vertices A, B, C, D
     r = 15
@@ -43,8 +43,8 @@ def build_demo_bw(out_svg):
     # Inter-panel arrow 1 -> 2
     doc.panel_arrow(242, cy, length=26, kind="bw_mid")
 
-    # ---- Panel 2: 距离矩阵 (center x=382) ----
-    doc.panel_header(382, 26, "距离矩阵")
+    # ---- Panel 2: 边权矩阵 (center x=382) ----
+    doc.panel_header(382, 26, "边权矩阵")
     vals = [
         ["0",  "2",  "4",  "2"],
         ["2",  "0",  "1",  "+∞"],

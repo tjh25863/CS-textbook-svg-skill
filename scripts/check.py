@@ -17,6 +17,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from audit_svg import audit_many
+from svg_units import DEFAULT_MIN_PT
 from render_svg import DomCheckError, RenderUnavailable, fit_path, render_batch
 
 
@@ -36,7 +37,7 @@ def main():
     ap.add_argument("source", help="Generator .py script or an existing .svg file")
     ap.add_argument("output", nargs="?", help="Optional output .svg path (when source is a .py script)")
     ap.add_argument("--scale", type=float, default=2.0, help="PNG scale factor (default: 2.0)")
-    ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum label size in pt at placement width (default: 6.5)")
+    ap.add_argument("--min-pt", type=float, default=DEFAULT_MIN_PT, help="Minimum label size in pt at placement width (default: %(default)s)")
     ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding editorial notes")
     ap.add_argument("--pdf", action="store_true", help="Also export embedded-font vector .pdf")
     ap.add_argument("--gray", action="store_true", help="Also export a grayscale preview (*_gray.png)")

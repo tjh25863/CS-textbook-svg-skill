@@ -18,7 +18,7 @@ def distribute(start, end, sizes):
     return positions
 
 
-def anchors(x, y, w, h, vertices=None, ports=None, rx=0):
+def anchors(x, y, w, h, vertices=None, ports=None, rx=0, *, include_box=False):
     """Intersect side-normal rays with the nearest edge seen from outside."""
     if vertices:
         xs, ys = zip(*vertices)
@@ -51,6 +51,8 @@ def anchors(x, y, w, h, vertices=None, ports=None, rx=0):
         return (pos,edge) if vertical else (edge,pos)
 
     result = {side: port(side,.5) for side in ("left","right","top","bottom")}
+    if include_box:
+        result.update(x=x, y=y, w=w, h=h)
     for name, spec in (ports or {}).items():
         if name in result:
             raise ValueError(f"Reserved anchor name {name!r}")

@@ -14,7 +14,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  10. [CLK-HIT]       Non-control wire or text colliding with a clock triangle
  11. [OUT-CANVAS]    Visible geometry extending outside the SVG viewBox
  12. [TXT-OVERFLOW]  Text overflowing a box, header, circle or polygon
- 13. [PRINT-FONT]    Label size at `data-print-mm` below minimum readable floor (default 6.5 pt)
+ 13. [PRINT-FONT]    Label size at `data-print-mm` below the configured minimum (default 6.0 pt)
  14. [ARROW-CAP]     Arrowed wire uses protruding square/round linecap or refX too close to tip
  15. [ARROW-CRAMPED] Fallback arrowhead (error) or lead-in below 14 px (warning)
  16. [LOW-CONTRAST]  Advisory for similar text and box colors
@@ -22,7 +22,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  18. [INVALID-PATH]  Malformed path data, skipped without stopping the rest of the audit
 
 Usage:
-  python audit_svg.py path/to/fig.svg [more.svg ...] [--min-pt 6.5] [--strict]
+  python audit_svg.py path/to/fig.svg [more.svg ...] [--min-pt 6.0] [--strict]
 """
 
 import argparse
@@ -36,10 +36,10 @@ PROSE_PREFIX_RE = re.compile(r"^(注|说明|提示|备注|Note)\s*[:：]", re.I)
 
 
 if __package__:
-    from .svg_units import apply, inverse, length, numbers, opacity, visible_elements
+    from .svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
     from .svg_path import parse_path_subpaths
 else:
-    from svg_units import apply, inverse, length, numbers, opacity, visible_elements
+    from svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
     from svg_path import parse_path_subpaths
 
 
@@ -185,20 +185,6 @@ def quantize_angle(dx, dy):
     return int(round(ang / 15.0)) % 24
 
 
-def _hex_luminance(hex_col):
-    """Return BT.709 relative luminance in [0.0, 1.0] for #rgb or #rrggbb, else None."""
-    c = (hex_col or "").strip().lower()
-    if not c.startswith("#"):
-        return None
-    h = c[1:]
-    if len(h) == 3:
-        h = "".join(ch * 2 for ch in h)
-    if len(h) != 6 or not all(ch in "0123456789abcdef" for ch in h):
-        return None
-    r, g, b = int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
 def prose_notes(labels, boxes, area):
     """Suggest an editorial review. Exclude small fields, code and math from density."""
     candidates = []
@@ -234,7 +220,7 @@ def prose_notes(labels, boxes, area):
     return notes
 
 
-def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
+def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     tree = ET.parse(svg_path)
     root = tree.getroot()
     errors, warnings = [], []
@@ -710,7 +696,7 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             # The last painted contour behind this label wins, including nested boxes.
             fill = next((paint for index, pts, paint in reversed(backgrounds)
                          if index < order and in_polygon(tcx, tcy, pts)), None)
-            ink, bg = _hex_luminance(color), _hex_luminance(fill)
+            ink, bg = paint_luma(color), paint_luma(fill)
             if ink is not None and bg is not None and abs(ink - bg) < 0.20:
                 warnings.append(f"  [LOW-CONTRAST] '{s}' has similar text and background colors ({color}, {fill})")
         corners = [(x + max(-2, min(2, tcx-x)), y + max(-2, min(2, tcy-y)))
@@ -733,7 +719,7 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
     return errors, warnings, min_pt_seen, mm
 
 
-def audit_many(paths, min_print_pt=6.5, strict=False):
+def audit_many(paths, min_print_pt=DEFAULT_MIN_PT, strict=False):
     total_err = 0
     for p in paths:
         errs, warns, min_pt, mm = audit_svg(p, min_print_pt=min_print_pt)
@@ -756,7 +742,7 @@ def audit_many(paths, min_print_pt=6.5, strict=False):
 def main():
     ap = argparse.ArgumentParser(description="Audit textbook SVG diagrams for geometry and legibility.")
     ap.add_argument("files", nargs="+", help="One or more .svg file paths")
-    ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum label size in pt at placement width (default: 6.5)")
+    ap.add_argument("--min-pt", type=float, default=DEFAULT_MIN_PT, help="Minimum label size in pt at placement width (default: %(default)s)")
     ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding editorial notes")
     args = ap.parse_args()
     try:

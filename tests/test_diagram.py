@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from audit_svg import audit_svg
-from svg_kit import SvgDoc, BLUE, BLUE_SOFT, _retract_path, distribute, route_ortho
+from svg_kit import SvgDoc, BLUE, BLUE_SOFT, BLUE_TINT, HDR_BG, HDR_DARK, INK, MUTED, PAPER, _retract_path, distribute, route_ortho
 from svg_path import commands, parse_path_subpaths
 
 
@@ -55,6 +55,33 @@ class PathTests(unittest.TestCase):
 
 
 class ComponentTests(unittest.TestCase):
+    def test_inset_outline_and_reserved_ports(self):
+        doc = SvgDoc()
+        for key in ("x", "y", "w", "h", "top", "bottom", "left", "right"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Reserved anchor"):
+                doc.block(10, 20, 100, 60, "B", ports={key: ("right", .25)})
+        self.assertFalse(doc.nodes or doc.texts)
+        block = doc.block(10, 20, 100, 60, "B", ports={"out": ("right", .25)},
+                          outline=[(.1, .1), (.7, .1), (.7, .9), (.1, .9)])
+        self.assertEqual(tuple(block[k] for k in ("x", "y", "w", "h")), (20, 26, 60, 48))
+        self.assertEqual(block["out"], (80, 38))
+        self.assertEqual(block["top"], (50, 26))
+        self.assertEqual(float(ET.fromstring(doc.to_svg()).find("{*}text").get("x")), 50)
+
+    def test_thesis_weight_selection(self):
+        doc = SvgDoc(font_profile="thesis")
+        for i, weight in enumerate(("bold", "normal", "600", 700, 400)):
+            doc.txt(10, 25 + 25*i, str(weight), weight=weight)
+        doc.rich_txt(10, 160, [("重点", BLUE, True)], mono=False)
+        doc.seq_msg(50, 300, 210, "ACK", weight="bold")
+        root = ET.fromstring(doc.to_svg())
+        labels = {el.text: el.get("class") for el in root.findall("{*}text")}
+        for label in ("bold", "600", "700", "ACK"):
+            self.assertEqual(labels[label], "hdr")
+        for label in ("normal", "400"):
+            self.assertIsNone(labels[label])
+        self.assertEqual(root.find(".//{*}tspan").get("class"), "hdr")
+
     def test_anchors(self):
         doc = SvgDoc()
         self.assertEqual(doc.alu(100,30,100,80)["left"], (122,70))
@@ -68,6 +95,34 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(doc.and_gate(10,20)["right"], (48,38))
         self.assertEqual(doc.graph_node(80,50,20,"q")["bottom"], (80,70))
         self.assertEqual(doc.pipe_reg(40,20,40,90,"R",[(60,"x")])["out1"], (80,60))
+        # Unified bbox + anchor keys across structural components
+        auto_blk = doc.block(10, 20, None, None, "Auto")
+        self.assertTrue({"x", "y", "w", "h", "left", "right", "top", "bottom"} <= auto_blk.keys())
+        self.assertAlmostEqual(auto_blk["right"][0] - auto_blk["left"][0], auto_blk["w"])
+        tbl = doc.table_block(10, 40, [(60, "Key")], [["Val"]], header_fill=HDR_BG)
+        self.assertTrue({"x", "y", "w", "h", "left", "right", "top", "bottom"} <= tbl.keys())
+        mat = doc.matrix(10, 120, 24, ["A"], ["B"], [["0"]])
+        self.assertTrue({"x", "y", "w", "h", "left", "right", "top", "bottom"} <= mat.keys())
+
+    def test_v2_aesthetics_and_defaults(self):
+        # Neutral defaults on diamond/cmp_circle/and_gate/mux + auto-contrast table headers + thesis .hdr class
+        doc = SvgDoc(font_profile="thesis")
+        doc.table_block(10, 20, [(80, "键")], [["值"]], header_fill=HDR_DARK, highlight_rows={0: (BLUE_TINT, BLUE)})
+        doc.table_block(110, 20, [(80, "浅头")], [["数据"]], header_fill=HDR_BG)
+        doc.diamond(250, 50, 70, 40, "判断")
+        doc.cmp_circle(330, 50, r=16)
+        doc.and_gate(360, 34)
+        doc.mux(420, 24, 34, 52, inputs=[(38, "0"), (62, "1")])
+        root = ET.fromstring(doc.to_svg())
+        labels = {e.text: e for e in root.findall("{*}text")}
+        self.assertEqual(labels["键"].get("fill"), PAPER)
+        self.assertEqual(labels["浅头"].get("fill"), INK)
+        self.assertEqual(labels["判断"].get("fill"), INK)
+        self.assertEqual(labels["=="].get("fill"), INK)
+        self.assertEqual(labels["&"].get("fill"), INK)
+        self.assertEqual(labels["0"].get("fill"), MUTED)
+        self.assertEqual(labels["判断"].get("class"), "hdr")
+        self.assertNotEqual(labels["值"].get("class"), "mono")
 
     def test_layout(self):
         self.assertEqual(distribute(10,110,[20,10,30]), [10,50,80])
@@ -130,6 +185,27 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("ignored", str(errors))
         self.assertEqual(self.check()[0], 1)
 
+    def test_placement_font_floor(self):
+        # At 127 mm and 720 user units, 12 px is exactly 6 pt.
+        size = 'width="720" height="90" data-print-mm="127"'
+        errors, _, pt, _ = self.write('<text x="30" y="40" font-size="12">x</text>', size)
+        self.assertAlmostEqual(pt, 6.0)
+        self.assertFalse(errors)
+        self.assertEqual(self.check()[0], 0)
+        self.assertIn(b"PRINT-FONT", self.check("--min-pt", "6.5")[1])
+        errors = self.write('<text x="30" y="40" font-size="11.8">x</text>', size)[0]
+        self.assertIn("PRINT-FONT", str(errors))
+
+        doc = SvgDoc(width=720, print_mm=127)
+        doc.txt(30, 40, "small", size=8)
+        doc.txt(30, 80, "secondary", size=12.5)
+        doc.txt(30, 120, "normal", size=14)
+        self.svg.write_text(doc.to_svg(), encoding="utf8")
+        self.assertFalse(audit_svg(self.svg)[0])
+        sizes = [float(t.get("font-size")) / 2 for t in ET.parse(self.svg).findall("{*}text")]
+        self.assertTrue(6.0 <= sizes[0] < 6.1)
+        self.assertEqual(sizes[1:], [6.25, 7.0])
+
     def test_transformed_wire(self):
         errors, _, _, _ = self.write(
             '<g transform="translate(100 10) rotate(90)"><path d="m0 0h100" data-role="wire-data"/></g>'
@@ -159,6 +235,21 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(self.write(small.replace("<text ", '<text style="opacity: 0.0" '))[0])
         self.assertIn("PRINT-FONT", str(self.write(f'<g opacity="0.01">{small}</g>')[0]))
 
+    def test_header_colors_and_contrast(self):
+        for fill, expected in (("black", PAPER), ("NAVY", PAPER), ("rgb(0, 0, 0)", PAPER),
+                               ("rgb(10% 10% 10%)", PAPER), ("#fff", INK), ("lightgrey", INK)):
+            with self.subTest(fill=fill):
+                doc = SvgDoc()
+                doc.table_block(20, 20, [(80, "Key")], [["Value"]], header_fill=fill)
+                doc.pipe_reg(150, 20, 80, 120, "Reg", header_fill=fill)
+                doc.save(self.svg)
+                labels = {e.text:e.get("fill") for e in ET.parse(self.svg).findall("{*}text")}
+                self.assertEqual((labels["Key"], labels["Reg"]), (expected, expected))
+                self.assertFalse(audit_svg(self.svg)[1])
+        warnings = self.write('<rect x="10" y="10" width="150" height="80" fill="black" data-role="box"/>'
+                              '<text x="40" y="50" fill="rgb(10,10,10)" font-size="14">X</text>')[1]
+        self.assertIn("LOW-CONTRAST", str(warnings))
+
     def test_contour_contrast(self):
         text = '<text x="80" y="64" font-size="16" fill="#222">A</text>'
         for shape in ('<rect rx="16" x="20" y="20" width="140" height="80"',
@@ -183,7 +274,7 @@ class AuditTests(unittest.TestCase):
         self.assertIn("broken",str(errors))
         self.assertIn("PRINT-FONT",str(errors))
         self.assertIn("OUT-CANVAS",str(errors))
-        self.assertLess(minimum,6.5)
+        self.assertLess(minimum,6.0)
         status, output = self.check()
         self.assertEqual(status,1)
         self.assertIn(b"INVALID-PATH",output)
@@ -358,6 +449,9 @@ class AuditTests(unittest.TestCase):
     def test_browser_measurement(self):
         doc = SvgDoc(font_profile="thesis")
         with doc.font_metrics():
+            for css, numeric in (("bold", 700), ("normal", 400), ("600", 600)):
+                self.assertEqual(doc.measure_text("文档 Mixed", weight=css),
+                                 doc.measure_text("文档 Mixed", weight=numeric))
             self.assertGreater(doc.measure_text("WWW")[0],doc.measure_text("iii")[0])
             doc.block(30,30,None,None,"混合 Mixed",sub="Proxy")
             doc.seq_msg(50,300,110,"WiWi",y2=150)

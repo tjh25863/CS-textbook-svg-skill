@@ -22,13 +22,13 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Use for**: BTB / Branch Predictor, TLB / Page Table translation, Direct/Set-Associative Cache, Hash Table lookup, Router FIB / ACL lookup.
 
 **Visual Formula**:
-- **Top-left**: `bit_row(...)` splitting the key/address into proportional fields (`Tag | Index | Offset`), shading the index field `BLUE_SOFT` to visually link with the dashed blue index wire.
-- **Middle-left**: `table_block(...)` with solid-black header row (`INK` fill, white text), muted `⋮` on white, and **one highlighted active row** (`highlight_rows={idx: (BLUE_SOFT, BLUE)}`).
-- **Right**: Crisp domain logic (`cmp_circle(..., "==")`, `and_gate(...)`, `adder(...)`, `mux(...)`).
+- **Top-left**: `bit_row(...)` splitting the key/address into proportional fields (e.g., Tag, Index, Offset), shading the index field with `BLUE_TINT` (or `BLUE_SOFT`) to visually link with the dashed blue index wire.
+- **Middle-left**: `table_block(...)` with a charcoal (`HDR_DARK` / `TEXT` / `INK`) or light gray (`HDR_BG`) header, crisp near-black internal gridlines, muted `⋮` rows, and **one highlighted active row** (`highlight_rows={idx: (BLUE_TINT, BLUE)}` or `(BLUE_SOFT, BLUE)`).
+- **Right**: Neutral domain logic (`cmp_circle(..., "==")`, `and_gate(...)`, `adder(...)`, `mux(...)` — all neutral by default so blue stays on the control/selection path).
 - **3-Channel Orthogonal Wiring**:
   - Data/address path (`data`/`heavy` black solid): input key → table tag/value → comparator/MUX → output.
-  - Control/index/valid path (`ctrl` blue dashed): index → active row, valid/flag bits → AND gate → MUX select.
-  - Update/writeback path (`fwd` red dash-dot): external resolution/update port entering bottom/side of the table.
+  - Control/index/valid path (`ctrl` blue dashed): index → active row, valid/flag bits → AND gate → MUX select / hit output.
+  - Update/refill path (`fwd` red dash-dot): external resolution/refill port entering bottom/side of the table.
 
 ---
 
@@ -36,9 +36,9 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Use for**: Saturating counters, OS process/thread lifecycle, TCP state machine, cache coherence (MESI/MSI), lexer/protocol FSM, Markov chains.
 
 **Visual Formula**:
-- **Spatial partitioning**: Group states symmetrically (e.g., left vs. right split by a thin vertical dashed `divider` line with concise partition headers like `Cnt[1] = 0 · 预测顺序 (NT)` vs `Cnt[1] = 1 · 预测跳转 (T)`).
-- Use `BLUE_SOFT` for the active state. Reserve `BLUE_MID` for a distinct level in an ordered set of states.
-- **Opposing transitions** use the same signed bend in both directions. Swapping the endpoints already reverses the normal. Try `bend=0.22` on both edges, with `trim1=r+1.5` and `trim2=r+2.5` for equal radii.
+- **Spatial partitioning**: Group states symmetrically (e.g., left vs. right split by a thin vertical dashed `divider` line with concise single-language partition headings).
+- Use `BLUE_SOFT` (or `BLUE_TINT`) for the active state. Reserve `BLUE_MID` for a distinct level in an ordered set of states.
+- **Opposing transitions**: Pass circle **centers** to `edge(..., trim1=r+1.5, trim2=r+2.5)` and use the same signed `bend` (e.g., `0.22`) in both directions; swapping endpoints already reverses the curve normal.
 - **Self-loops**: Use `self_loop(cx, cy, r, angle_deg=90, ...)` anchored neatly on the outer perimeter (top or bottom).
 - **Initial state**: Short incoming horizontal `reset` / `start` arrow from the outer margin.
 - **Compact top-right `legend_bar`**: Include only when 2+ edge types carry distinct semantics.
@@ -49,11 +49,11 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Use for**: CPU instruction pipelines, data forwarding & Load-use stalls, OS process/thread scheduling, mutex contention, distributed RPC/pipeline stages.
 
 **Visual Formula**:
-- **Top**: `time_grid(...)` showing timeline arrow (`时钟周期 →`), column headers (`C1..Cn` or `T1..Tn`), and light vertical dashed boundaries.
+- **Top**: `time_grid(...)` showing the timeline axis label (without a redundant text arrow), column headers (`C1..Cn` or `T1..Tn`), and light vertical dashed boundaries.
 - **Left column**: `rich_txt(...)` displaying each instruction/task with **color-linked operands** (producer bold in track hue; consumer bold + **underlined** in the same track hue).
-- **Main grid**: Iconic stage cells (`stage_box`, `split_cell` with left=write / right=read shading, notched `alu`, dashed gray `Bubble` / `Flush`) linked horizontally by thin black stage connectors on the `wires` layer.
-- **Overlay dependency arrows**: Drawn on `fg_wires` (`ortho_wire(..., fg=True, start_dot=True)`) in the matching track ink (`green`, `cyan`, `amber`), routing cleanly through inter-column gaps.
-- **Labels**: Short 1-token wire labels (`WB→EX(R9)`) with `pill=True` over dashed gridlines, plus aligned 1-token bottom status tags per critical cycle (`0 拍前递`, `data_stall=1`, `ex_valid=0`).
+- **Main grid**: Iconic stage cells (`stage_box`, `split_cell` with left=write / right=read shading, notched `alu`, dashed gray idle/bubble slots) linked horizontally by thin black stage connectors on the `wires` layer.
+- **Overlay dependency arrows**: Drawn on `fg_wires` (`ortho_wire(..., fg=True, start_dot=True)`) in the matching track ink (`green`, `cyan`, `amber`), separated cleanly across inter-column gaps without hugging gridlines.
+- **Labels**: Short 1-token wire labels with `pill=True` over dashed gridlines. Add aligned concise bottom cycle tags only when they summarize cycle-level events not already obvious from the cells.
 
 ---
 
@@ -62,10 +62,10 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 
 **Visual Formula**:
 - **Open white core + subtle peripheral sidebar**: Consider `domain_panel` frames for distinct regions (`white` for core, `side` `#fafafa` for peripherals/external interfaces).
-- **Vertical stage separators** (for pipelines): Full-height `pipe_reg(...)` bars (`SURFACE_ALT` body, solid `INK` header, bottom `clk_tick`).
+- **Vertical stage separators** (for pipelines): Full-height `pipe_reg(...)` bars (`SURFACE_ALT` body, `HDR_DARK` / `INK` / `HDR_BG` header, bottom `clk_tick`).
 - **Dedicated feedback bus tracks**: Reserve explicit horizontal routing lanes at top and bottom spaced ≥ `18–20 px` apart with staggered non-colliding wire labels.
-- **Crossing vs. junction rule**: A common convention is **no dot = crossing, solid dot = connected** (and include `show_cross=True` in the compact top-right `legend_bar` for dense schematics).
-- **Bottom stage ruler**: Use a clean horizontal row of `chevron(...)` polygons (`IF 取指`, `ID 译码`, ...) instead of noisy vertical background stripes.
+- **Crossing vs. junction rule**: A common convention is **no dot = crossing, solid dot = connected**. Use `legend_bar(..., show_cross=True)` only when the audience needs a key to distinguish them.
+- **Bottom stage ruler**: Use a clean horizontal row of `chevron(...)` polygons (using concise single-language stage labels) instead of noisy vertical background stripes.
 
 ---
 
@@ -104,7 +104,7 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Use for**: OS interrupt handling, page-fault handler, scheduling decision loop, compiler pass control flow, algorithm branch structure.
 
 **Visual Formula**:
-- Keep a clear primary spine (top-to-bottom or left-to-right) with rectangular action steps (`block`) and decision diamonds (`diamond(..., kind="ctrl")`).
+- Keep a clear primary spine (top-to-bottom or left-to-right) with rectangular action steps (`block`) and neutral decision diamonds (`diamond(..., kind="hw")`; apply `kind="blue"` selectively only when calling out a focal branch).
 - Label outgoing branches directly next to the exit edge with short tokens (`是 / 否`, `命中 / 缺失`, `Y / N`).
 - Route loop-back / retry edges cleanly along a dedicated outer return lane (`≥ 18 px` from all boxes, `≥ 14 px` straight lead-in before arrowheads).
 

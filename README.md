@@ -96,7 +96,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 更多效果图
 
-以下两张图来自「合意 Accord」课程设计，展示代码补全中的上下文检索与生成过程。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py) 和 [TLB 地址转换图](examples/demo_color_arch.py)。
+以下两张图来自「合意 Accord」课程设计，展示代码补全中的上下文检索与生成过程。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py)、[TLB 地址转换图](examples/demo_color_arch.py) 和 [流水线前递时空图](examples/demo_semantic_pipeline.py)。
 
 ### 补全上下文的检索与筛选
 
@@ -130,7 +130,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 论文插图可选 `font_profile="thesis"`，优先使用宋体和 Times New Roman，配色独立选择。报告与课件可选 `"sans"`。实际字体取决于本机安装情况。渲染中文前请确保系统中有相应的中文字体。
 
-`print_mm` 表示插图在文档中的目标宽度，默认 150 mm。检查器按这个宽度估算字号，默认下限为 6.5 pt。
+`print_mm` 表示插图在文档中的目标宽度，默认 150 mm。常规标签建议使用 6.5 pt 或更大字号。次要短标注可适当缩小，检查器按目标宽度估算字号，默认下限为 6 pt。
 
 ## 如何看检查结果
 

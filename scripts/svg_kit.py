@@ -22,10 +22,12 @@ if __package__:
     from . import svg_latex
     from .svg_layout import anchors, distribute, route_ortho
     from .svg_path import commands, trim
+    from .svg_units import DEFAULT_MIN_PT, paint_luma
 else:
     import svg_latex
     from svg_layout import anchors, distribute, route_ortho
     from svg_path import commands, trim
+    from svg_units import DEFAULT_MIN_PT, paint_luma
 
 # ==============================================================================
 # Palette Tokens
@@ -37,39 +39,41 @@ INK = "#111111"
 TEXT = "#262626"
 MUTED = "#525252"
 SUBTLE = "#94a3b8"
-BORDER = "#d4d4d8"
+BORDER = "#cbd5e1"
 GRID = "#cbd5e1"
 SURFACE = "#fafafa"
-SURFACE_ALT = "#f3f4f6"
+SURFACE_ALT = "#f4f4f5"
 HDR_BG = "#e5e7eb"
+HDR_DARK = "#3f3f46"
 
-# bw: Pure B&W monochrome tokens (CLRS / algorithm-textbook style)
+# bw: Pure B&W monochrome tokens (monochrome textbook style)
 BW_INK = "#161616"
 BW_MID = "#666666"
 BW_LIGHT = "#bdbdbd"
 BW_SOFT = "#e4e4e4"
 BW_GRID = "#a4a4a4"
 
-# color: Dual-accent textbook tokens (Hennessy & Patterson style)
+# color: Dual-accent textbook tokens
 BLUE = "#1d4ed8"
-BLUE_SOFT = "#f8faff"
-BLUE_MID = "#dbeafe"
+BLUE_SOFT = "#f8faff"   # Whisper-light wash for bordered focus blocks & panels
+BLUE_TINT = "#e8f0fe"   # Clearer soft blue for unbordered highlights (selected rows, bitfields, overlap zones)
+BLUE_MID = "#dbeafe"    # Deeper step for ordered scales
 
 RED = "#b91c1c"
 RED_SOFT = "#fef2f2"
 RED_MID = "#fecaca"
 
-# semantic: Cross-modal semantic tokens (low-saturation pastel fills + dark inks)
+# semantic: Equiluminant cross-modal tokens (distinct from BLUE/RED)
 GREEN = "#15803d"
-GREEN_SOFT = "#ccebd7"
+GREEN_SOFT = "#dcf3e5"
 
-CYAN = "#0369a1"
-CYAN_SOFT = "#dbeafe"
+CYAN = "#0e7490"
+CYAN_SOFT = "#dcf2f6"
 
-AMBER = "#a16207"
-AMBER_SOFT = "#fef3c7"
+AMBER = "#b45309"
+AMBER_SOFT = "#fef0c7"
 
-VOID_BG = "#f3f4f6"
+VOID_BG = "#f4f4f5"
 VOID_BR = "#64748b"
 VOID_TXT = "#475569"
 
@@ -238,16 +242,30 @@ def _monochrome(svg):
     root = ET.fromstring(svg)
     for el in root.iter():
         for attr in ("fill", "stroke", "stop-color"):
-            color = el.get(attr, "")
-            if not re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", color):
-                continue
-            h = color[1:]
-            if len(h) == 3:
-                h = "".join(c * 2 for c in h)
-            r, g, b = bytes.fromhex(h)
-            gray = round(0.2126 * r + 0.7152 * g + 0.0722 * b)
-            el.set(attr, "#" + f"{gray:02x}" * 3)
+            luma = paint_luma(el.get(attr))
+            if luma is not None:
+                el.set(attr, "#" + f"{round(255*luma):02x}" * 3)
     return ET.tostring(root, encoding="unicode") + "\n"
+
+
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def _has_cjk(s):
+    return bool(_CJK_RE.search(str(s)))
+
+
+def _is_dark(color):
+    luma = paint_luma(color)
+    return luma is not None and luma < 0.5
+
+
+def _heading_weight(weight):
+    """Classify numeric and CSS weights without changing the exported attribute."""
+    try:
+        return float(weight) >= 600
+    except (TypeError, ValueError):
+        return str(weight).strip().lower() in ("bold", "bolder")
 
 
 class SvgDoc:
@@ -257,18 +275,24 @@ class SvgDoc:
       bg -> grid -> wires -> nodes -> fg_wires -> junctions -> texts
     """
 
+    # (body_font, hdr_font, mono_font)
     FONT_PROFILES = {
         "sans": (
-            '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
-            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", monospace',
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", "PingFang SC", monospace',
         ),
         "slides": (
-            '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
-            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", monospace',
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", sans-serif',
+            'Consolas, "Cascadia Mono", "JetBrains Mono", "Courier New", "Microsoft YaHei", "PingFang SC", monospace',
         ),
         "thesis": (
-            '"Times New Roman", "SimSun", "Songti SC", "Noto Serif CJK SC", serif',
-            'Consolas, "Courier New", "SimSun", monospace',
+            '"Times New Roman", "SimSun", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", serif',
+            # Native-weight Songti serif for headings/module titles to avoid Windows SimSun faux-bold blur
+            '"Times New Roman", "Noto Serif SC", "STZhongsong", "Songti SC", "SimHei", serif',
+            # Sans CJK fallback inside monospace avoids serif SimSun clashing with sans Consolas
+            'Consolas, "Cascadia Mono", "Courier New", "Microsoft YaHei", "PingFang SC", monospace',
         ),
     }
 
@@ -337,7 +361,7 @@ class SvgDoc:
         )
 
     def to_svg(self):
-        body_font, mono_font = self.FONT_PROFILES[self.font_profile]
+        body_font, hdr_font, mono_font = self.FONT_PROFILES[self.font_profile]
         out = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
             f'viewBox="0 0 {self.w} {self.h}" data-print-mm="{self.print_mm}" '
@@ -347,6 +371,7 @@ class SvgDoc:
             self._base_defs(),
             "<style>",
             f'  text {{ font-family: {body_font}; }}',
+            f'  text.hdr, tspan.hdr {{ font-family: {hdr_font}; }}',
             f'  text.mono {{ font-family: {mono_font}; }}',
             '  text.math { font-family: "Times New Roman", Georgia, Cambria, serif; font-style: italic; }',
             "</style>",
@@ -414,7 +439,8 @@ class SvgDoc:
         if not auto_scale:
             return size
         col_pt = self.print_mm * 72.0 / 25.4
-        floor_px = 6.55 * self.w / col_pt
+        # Keep a small margin for rounding when exporting at placement size.
+        floor_px = (DEFAULT_MIN_PT + 0.05) * self.w / col_pt
         return round(max(size, floor_px), 2)
 
     @contextmanager
@@ -433,9 +459,15 @@ class SvgDoc:
 
             @lru_cache(maxsize=1024)
             def measure(text, size, weight, mono, italic):
-                font = self.FONT_PROFILES[self.font_profile][int(mono)]
+                body_font, hdr_font, mono_font = self.FONT_PROFILES[self.font_profile]
                 if italic:
                     font = '"Times New Roman", Georgia, Cambria, serif'
+                elif mono:
+                    font = mono_font
+                elif self.font_profile == "thesis" and _heading_weight(weight):
+                    font = hdr_font
+                else:
+                    font = body_font
                 return page.evaluate("""async ([s, size, weight, font, italic]) => {
                     const t = document.querySelector("text");
                     t.textContent = s;
@@ -480,7 +512,16 @@ class SvgDoc:
     ):
         sz = self._calib_size(size, auto_scale=auto_scale)
         tgt = self.texts if layer is None else layer
-        c = cls or ("mono" if mono else ("math" if math else ""))
+        if cls:
+            c = cls
+        elif mono:
+            c = "mono"
+        elif math:
+            c = "math"
+        elif self.font_profile == "thesis" and _heading_weight(weight):
+            c = "hdr"
+        else:
+            c = ""
         ca = f' class="{c}"' if c else ""
         if _metrics is not None:
             w_est, ascent, descent, measured = _metrics
@@ -521,11 +562,11 @@ class SvgDoc:
             shift = item[4] if len(item) > 4 else None
             if shift not in (None, "sub", "sup"):
                 raise ValueError("Use sub or sup for a script span")
-            attr = ""
+            attr = ' class="hdr"' if bold and not mono and self.font_profile == "thesis" else ""
             if shift:
                 scripts.add(shift)
                 amount = "-25%" if shift == "sub" else "50%"
-                attr = f' font-size="72%" baseline-shift="{amount}"'
+                attr += f' font-size="72%" baseline-shift="{amount}"'
             advance += self.measure_text(t, sz*(.72 if shift else 1), 700 if bold else self._body_weight,
                                          mono, auto_scale=False)[0]
             parts.append(f'<tspan fill="{col}"{fw}{td}{attr}>{escape(str(t))}</tspan>')
@@ -678,12 +719,12 @@ class SvgDoc:
         if title:
             self.txt(x + 12, y + 22, title, size=title_size, weight=self._module_weight, color=tcol)
         if tag:
-            self.txt(x + w - 12, y + 21, tag, size=tag_size, weight=self._label_weight, color=rcol, align="end", mono=True)
+            self.txt(x + w - 12, y + 21, tag, size=tag_size, weight=self._label_weight, color=rcol, align="end", mono=not _has_cjk(tag))
 
     def panel_header(self, cx, y, title, size=14.5, color=None):
         """Borderless floating sub-panel title for multi-panel textbook diagrams."""
         col = color or (BW_INK if self.mode == "bw" else INK)
-        self.txt(cx, y, title, size=size, weight=700, color=col, align="middle")
+        self.txt(cx, y, title, size=size, weight=self._module_weight, color=col, align="middle")
 
     # ==========================================================================
     # Universal Structural Blocks, Tables, Matrices, Arrays & Bit-Fields
@@ -706,8 +747,9 @@ class SvgDoc:
             "ctrl":   (BLUE_SOFT,   BLUE,   1.60, None,  BLUE),
             "blue":   (BLUE_SOFT,   BLUE,   1.65, None,  BLUE),
             "red":    (RED_SOFT,    RED,    1.60, None,  RED),
-            "green":  (GREEN_SOFT,  INK,    1.55, None,  INK),
-            "amber":  (AMBER_SOFT,  INK,    1.55, None,  INK),
+            "green":  (GREEN_SOFT,  GREEN,  1.55, None,  GREEN),
+            "cyan":   (CYAN_SOFT,   CYAN,   1.55, None,  CYAN),
+            "amber":  (AMBER_SOFT,  AMBER,  1.55, None,  AMBER),
             "muted":  (SURFACE,     SUBTLE, 1.35, "5 3", TEXT),
             "bw":     (PAPER,       BW_INK, 1.55, None,  BW_INK),
             "bw_alt": (SURFACE_ALT, BW_INK, 1.55, None,  BW_INK),
@@ -715,15 +757,16 @@ class SvgDoc:
         }
         fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
         title_size, sub_size, line_size = map(self._calib_size, (title_size, sub_size, line_size))
+        sub_mono = bool(sub) and not _has_cjk(sub)
         if w is None:
-            widths = [self.measure_text(title, title_size, self._module_weight)[0]]
+            widths = [self.measure_text(title, title_size, self._module_weight, auto_scale=False)[0]]
             if sub:
-                widths.append(self.measure_text(sub, sub_size, self._label_weight, True)[0])
+                widths.append(self.measure_text(sub, sub_size, self._label_weight, sub_mono, auto_scale=False)[0])
             for item in lines or ():
                 text = item[0] if isinstance(item, tuple) else item
                 mono = isinstance(item, tuple) and len(item) > 2 and item[2]
                 widths.append(self.measure_text(text, line_size,
-                              self._label_weight if mono else self._body_weight, mono)[0])
+                              self._label_weight if mono else self._body_weight, mono, auto_scale=False)[0])
             w = math.ceil(max(widths) + 24)
         line_step = line_size + 5.5
         content_h = title_size + (sub_size + 5.5 if sub else 0)
@@ -732,9 +775,7 @@ class SvgDoc:
         if h is None:
             h = max(44 if sub else 36, math.ceil(content_h + 12)) + (10 if clk else 0)
         points = None
-        if outline is None:
-            self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
-        else:
+        if outline is not None:
             vertices = list(outline)
             if len(vertices) < 3 or any(not (0 <= u <= 1 and 0 <= v <= 1) for u, v in vertices):
                 raise ValueError("outline needs at least three (u, v) vertices in [0, 1]")
@@ -742,22 +783,28 @@ class SvgDoc:
             if abs(area2) < 1e-12:
                 raise ValueError("outline must enclose a nonzero area")
             points = [(x + u * w, y + v * h) for u, v in vertices]
+        # Resolve all ports before emitting any part of the shape.
+        result = anchors(x, y, w, h, points, ports, rx, include_box=True)
+        if points is None:
+            self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
+        else:
             self.poly(self.nodes, points, fill=fill, stroke=stroke, sw=sw, dash=dash, role="box")
+            x, y, w, h = (result[k] for k in ("x", "y", "w", "h"))
         cx = x + w / 2.0
         usable_h = h - (10 if clk else 0)
         n_lines = len(lines) if lines else 0
         if not sub and not lines:
-            self.txt(cx, y + usable_h / 2.0 + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, y + usable_h / 2.0 + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
         else:
             # Center a title/subtitle pair even in compact headers. A fixed first
             # baseline of 18 px pushes descenders into the border at height 36.
             baseline = (usable_h - content_h) / 2.0 + title_size * 0.84
             cur_y = y + (max(18, baseline) if n_lines else baseline)
-            self.txt(cx, cur_y, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, cur_y, title, size=title_size, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
             if sub:
                 cur_y += sub_size + 5.5
                 scol = PAPER if kind == "bw_inv" else MUTED
-                self.txt(cx, cur_y, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=True)
+                self.txt(cx, cur_y, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=sub_mono, auto_scale=False)
             if lines:
                 div_y = cur_y + 7.0
                 # The rectangular divider could cross a sloping or concave outline.
@@ -769,48 +816,61 @@ class SvgDoc:
                         s, col, is_mono = item[0], item[1], (item[2] if len(item) > 2 else False)
                     else:
                         s, col, is_mono = item, PAPER if kind == "bw_inv" else TEXT, False
-                    self.txt(cx, cur_y, s, size=line_size, weight=self._label_weight if is_mono else self._body_weight, color=col, align="middle", mono=is_mono)
+                    self.txt(cx, cur_y, s, size=line_size, weight=self._label_weight if is_mono else self._body_weight, color=col, align="middle", mono=is_mono, auto_scale=False)
                     cur_y += line_step
         if clk:
-            self.clk_tick(cx, y + h, size=5.5)
-        return anchors(x, y, w, h, points, ports, rx)
+            self.clk_tick(*result["bottom"], size=5.5)
+        return result
 
     def table_block(
         self, x, y, cols, rows, hdr_h=28, row_h=30,
-        header_fill=INK, header_text=PAPER, highlight_rows=None,
-        hdr_size=12, cell_size=12, mono=True,
+        header_fill=HDR_DARK, header_text=None, highlight_rows=None,
+        hdr_size=12, cell_size=12, mono=None, grid_color=TEXT,
     ):
         """Structured lookup table (BTB, Page Table, TLB, Symbol Table, Routing Table).
 
         cols: list of (width, header_label)
         rows: list of sequences of cell strings (length == len(cols))
+        header_fill: HDR_DARK (#3f3f46), TEXT (#262626), INK (#111111) or HDR_BG (#e5e7eb).
+        header_text: auto-selected (PAPER on dark fill, INK on light fill) when None.
         highlight_rows: dict {row_idx: (bg_fill, text_color)}. Selected rows use bold text.
-        Returns dict with total bbox and per-row center Ys.
+        Returns dict with x/y/w/h, anchors (left/right/top/bottom), row_cys and col_xs.
         """
         cols = list(cols)
         rows = _checked_rows(rows, len(cols))
         highlight_rows = highlight_rows or {}
         if any(i not in range(len(rows)) for i in highlight_rows):
             raise ValueError("Selected row index is outside the table")
+        h_sz = self._calib_size(hdr_size)
+        c_sz = self._calib_size(cell_size)
+        if header_text is None:
+            header_text = PAPER if _is_dark(header_fill) else INK
+
+        def _is_mono(text):
+            return (not _has_cjk(text)) if mono is None else mono
+
         for i, (width, header) in enumerate(cols):
             if width is None:
-                widths = [self.measure_text(header, hdr_size, 700, mono)[0]]
-                widths.extend(self.measure_text(row[i], cell_size,
-                              700 if j in highlight_rows else self._body_weight, mono)[0]
+                widths = [self.measure_text(header, h_sz, 700, _is_mono(header), auto_scale=False)[0]]
+                widths.extend(self.measure_text(row[i], c_sz,
+                              700 if j in highlight_rows else self._body_weight, _is_mono(row[i]), auto_scale=False)[0]
                               for j, row in enumerate(rows))
                 cols[i] = (math.ceil(max(widths) + 18), header)
         if hdr_h is None:
-            hdr_h = math.ceil(self._calib_size(hdr_size)*1.25 + 12)
+            hdr_h = math.ceil(h_sz * 1.25 + 12)
         if row_h is None:
-            row_h = math.ceil(self._calib_size(cell_size)*1.25 + 12)
+            row_h = math.ceil(c_sz * 1.25 + 12)
+
+        total_w = sum(cw for cw, _ in cols)
+        total_h = hdr_h + len(rows) * row_h
+
         cx = x
         col_xs = []
         for cw, nm in cols:
-            self.rect(self.nodes, cx, y, cw, hdr_h, fill=header_fill, stroke=INK, sw=1.0, role="table_hdr")
-            self.txt(cx + cw / 2.0, y + hdr_h * 0.65, nm, size=hdr_size, weight=700, color=header_text, align="middle", mono=mono)
+            self.rect(self.nodes, cx, y, cw, hdr_h, fill=header_fill, stroke="none", sw=0, role="table_hdr")
+            self.txt(cx + cw / 2.0, y + hdr_h / 2.0 + h_sz * 0.35, nm, size=h_sz, weight=700, color=header_text, align="middle", mono=_is_mono(nm), auto_scale=False)
             col_xs.append((cx, cx + cw))
             cx += cw
-        total_w = cx - x
         row_cys = []
         for ri, rv in enumerate(rows):
             ry = y + hdr_h + ri * row_h
@@ -820,11 +880,27 @@ class SvgDoc:
             row_weight = 700 if ri in highlight_rows else self._body_weight
             cx = x
             for ci, (cw, _) in enumerate(cols):
-                self.rect(self.nodes, cx, ry, cw, row_h, fill=bg_fill, stroke=INK, sw=1.15, role="box")
-                self.txt(cx + cw / 2.0, ry + row_h * 0.65, rv[ci], size=cell_size, weight=row_weight, color=t_col, align="middle", mono=mono)
+                self.rect(self.nodes, cx, ry, cw, row_h, fill=bg_fill, stroke="none", sw=0, role="box")
+                self.txt(cx + cw / 2.0, ry + row_h / 2.0 + c_sz * 0.35, rv[ci], size=c_sz, weight=row_weight, color=t_col, align="middle", mono=_is_mono(rv[ci]), auto_scale=False)
                 cx += cw
-        total_h = hdr_h + len(rows) * row_h
-        return {"x": x, "y": y, "w": total_w, "h": total_h, "row_cys": row_cys, "col_xs": col_xs}
+
+        # Column separators inside light headers; unbroken fill inside dark headers
+        if not _is_dark(header_fill):
+            for _, x2 in col_xs[:-1]:
+                self.line(self.nodes, x2, y, x2, y + hdr_h, stroke=grid_color, sw=1.0, role="divider")
+        # Near-black crisp internal body gridlines (finer than the outer INK frame)
+        for _, x2 in col_xs[:-1]:
+            self.line(self.nodes, x2, y + hdr_h, x2, y + total_h, stroke=grid_color, sw=1.0, role="divider")
+        for ri in range(1, len(rows)):
+            ry = y + hdr_h + ri * row_h
+            self.line(self.nodes, x, ry, x + total_w, ry, stroke=grid_color, sw=1.0, role="divider")
+        # Crisp header bottom separator & outer table frame
+        self.line(self.nodes, x, y + hdr_h, x + total_w, y + hdr_h, stroke=INK, sw=1.4, role="divider")
+        self.rect(self.nodes, x, y, total_w, total_h, fill="none", stroke=INK, sw=1.55, role="table_frame")
+
+        res = anchors(x, y, total_w, total_h, include_box=True)
+        res.update(row_cys=row_cys, col_xs=col_xs)
+        return res
 
     def matrix(
         self, x, y, cell_size, row_labels, col_labels, values,
@@ -834,10 +910,11 @@ class SvgDoc:
         """Crisp textbook matrix (distance / adjacency / DP matrix) with outer row/col indices."""
         n_rows, n_cols = len(row_labels), len(col_labels)
         values = _checked_rows(values, n_cols, n_rows)
+        t_sz, l_sz = self._calib_size(text_size), self._calib_size(label_size)
         for j, cl in enumerate(col_labels):
-            self.txt(x + (j + 0.5) * cell_size, y - 9, cl, size=label_size, weight=self._body_weight, color=label_color, align="middle")
+            self.txt(x + (j + 0.5) * cell_size, y - 9, cl, size=l_sz, weight=self._body_weight, color=label_color, align="middle", auto_scale=False)
         for i, rl in enumerate(row_labels):
-            self.txt(x - 11, y + (i + 0.5) * cell_size + label_size * 0.35, rl, size=label_size, weight=self._body_weight, color=label_color, align="end")
+            self.txt(x - 11, y + (i + 0.5) * cell_size + l_sz * 0.35, rl, size=l_sz, weight=self._body_weight, color=label_color, align="end", auto_scale=False)
             for j in range(n_cols):
                 val = values[i][j]
                 shaded = shade_pred(i, j, val) if shade_pred else False
@@ -846,10 +923,11 @@ class SvgDoc:
                     fill=shade_fill if shaded else PAPER, stroke=border_color, sw=0.95, role="box",
                 )
                 self.txt(
-                    x + (j + 0.5) * cell_size, y + (i + 0.5) * cell_size + text_size * 0.35,
-                    val, size=text_size, weight=self._body_weight, color=BW_INK, align="middle",
+                    x + (j + 0.5) * cell_size, y + (i + 0.5) * cell_size + t_sz * 0.35,
+                    val, size=t_sz, weight=self._body_weight, color=BW_INK, align="middle", auto_scale=False,
                 )
-        return {"x": x, "y": y, "w": n_cols * cell_size, "h": n_rows * cell_size}
+        w, h = n_cols * cell_size, n_rows * cell_size
+        return anchors(x, y, w, h, include_box=True)
 
     def array_strip(
         self, x, y, cell_w, cell_h, values, indices=None,
@@ -857,6 +935,7 @@ class SvgDoc:
     ):
         """Horizontal array / buffer / cache-line strip with optional indices above."""
         highlight = highlight or {}
+        v_sz, i_sz = self._calib_size(val_size), self._calib_size(idx_size)
         centers = []
         for i, v in enumerate(values):
             cx_left = x + i * (cell_w + gap)
@@ -870,43 +949,53 @@ class SvgDoc:
             elif style == "soft":
                 fill, stroke, tcol, bold = BW_SOFT, BW_INK, BW_INK, True
             elif style == "blue":
-                fill, stroke, tcol, bold = BLUE_SOFT, BLUE, BLUE, True
+                fill, stroke, tcol, bold = BLUE_TINT, BLUE, BLUE, True
+            elif style == "red":
+                fill, stroke, tcol, bold = RED_SOFT, RED, RED, True
             elif style == "green":
-                fill, stroke, tcol, bold = GREEN_SOFT, INK, INK, True
+                fill, stroke, tcol, bold = GREEN_SOFT, GREEN, GREEN, True
+            elif style == "cyan":
+                fill, stroke, tcol, bold = CYAN_SOFT, CYAN, CYAN, True
             elif style == "amber":
-                fill, stroke, tcol, bold = AMBER_SOFT, INK, INK, True
+                fill, stroke, tcol, bold = AMBER_SOFT, AMBER, AMBER, True
             else:
                 fill, stroke, tcol, bold = PAPER, INK, INK, False
             self.rect(self.nodes, cx_left, y, cell_w, cell_h, fill=fill, stroke=stroke, sw=1.45, rx=rx, role="box")
-            self.txt(cx_mid, y + cell_h / 2.0 + val_size * 0.35, v, size=val_size, weight=700 if bold else self._body_weight, color=tcol, align="middle", mono=True)
+            self.txt(cx_mid, y + cell_h / 2.0 + v_sz * 0.35, v, size=v_sz, weight=700 if bold else self._body_weight, color=tcol, align="middle", mono=not _has_cjk(v), auto_scale=False)
             if indices is not None and i < len(indices):
-                self.txt(cx_mid, y - 8, indices[i], size=idx_size, weight=self._body_weight, color=MUTED, align="middle", mono=True)
+                self.txt(cx_mid, y - 8, indices[i], size=i_sz, weight=self._body_weight, color=MUTED, align="middle", mono=True, auto_scale=False)
         return centers
 
-    def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12):
+    def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12, bit_size=11.5, mono=None):
         """Proportional bit-field / packet-header / instruction-format strip.
 
         fields: list of (width, bit_range_str, field_name[, value_str[, fill_color]])
         """
         cx = x
         spans = []
+        l_sz = self._calib_size(label_size)
+        v_sz = self._calib_size(val_size)
+        b_sz = self._calib_size(bit_size)
         for item in fields:
             fw, bits_s, name = item[0], item[1], item[2]
             val = item[3] if len(item) > 3 else ""
             fl = item[4] if len(item) > 4 else PAPER
             self.rect(self.nodes, cx, y, fw, h, fill=fl, stroke=INK, sw=1.5, role="box")
             if bits_s:
-                self.txt(cx + fw / 2.0, y + bit_y_offset, bits_s, size=11.5, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+                self.txt(cx + fw / 2.0, y + bit_y_offset, bits_s, size=b_sz, weight=self._label_weight, color=MUTED, align="middle", mono=True, auto_scale=False)
+            n_mono = (not _has_cjk(name)) if mono is None else mono
             if val:
-                self.txt(cx + fw / 2.0, y + h * 0.42, name, size=label_size, weight=700, color=INK, align="middle", mono=True)
-                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=val_size, weight=self._label_weight, color=BLUE, align="middle", mono=True)
+                v_mono = (not _has_cjk(val)) if mono is None else mono
+                self.txt(cx + fw / 2.0, y + h * 0.42, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
+                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=BLUE, align="middle", mono=v_mono, auto_scale=False)
             else:
-                self.txt(cx + fw / 2.0, y + h / 2.0 + 4.5, name, size=label_size, weight=700, color=INK, align="middle", mono=True)
+                self.txt(cx + fw / 2.0, y + h / 2.0 + l_sz * 0.35, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
             spans.append((cx, cx + fw))
             cx += fw
         return spans
 
     def chevron(self, x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, tcol=INK, scol=MUTED, sw=1.4, title_size=12.5, sub_size=11.5):
+        t_sz, s_sz = self._calib_size(title_size), self._calib_size(sub_size)
         if first:
             pts = f"{x:.1f},{y:.1f} {x+w-tip:.1f},{y:.1f} {x+w:.1f},{y+h/2:.1f} {x+w-tip:.1f},{y+h:.1f} {x:.1f},{y+h:.1f}"
             cx = x + (w - tip * 0.35) / 2.0
@@ -915,18 +1004,19 @@ class SvgDoc:
             cx = x + w / 2.0 + tip * 0.12
         self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
         if sub:
-            self.txt(cx, y + h * 0.43, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
-            self.txt(cx, y + h * 0.78, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=True)
+            self.txt(cx, y + h * 0.43, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
+            self.txt(cx, y + h * 0.78, sub, size=s_sz, weight=self._label_weight, color=scol, align="middle", mono=not _has_cjk(sub), auto_scale=False)
         else:
-            self.txt(cx, y + h / 2.0 + 4.5, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, y + h / 2.0 + t_sz * 0.35, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
 
     def span_bracket(self, x1, x2, y, label, above=True, color=INK, size=12, mono=False, sw=1.5):
+        sz = self._calib_size(size)
         tick = 5 if above else -5
         self.line(self.nodes, x1 + 2, y, x2 - 2, y, stroke=color, sw=sw, role="bracket")
         self.line(self.nodes, x1 + 2, y, x1 + 2, y + tick, stroke=color, sw=sw, role="bracket")
         self.line(self.nodes, x2 - 2, y, x2 - 2, y + tick, stroke=color, sw=sw, role="bracket")
-        ty = y - 6 if above else y + size + 5
-        self.txt((x1 + x2) / 2.0, ty, label, size=size, weight=700, color=color, align="middle", mono=mono)
+        ty = y - 6 if above else y + sz + 5
+        self.txt((x1 + x2) / 2.0, ty, label, size=sz, weight=self._module_weight, color=color, align="middle", mono=mono, auto_scale=False)
 
     def break_mark(self, cx, y_top, y_bot, fill=PAPER, stroke=INK):
         for yy in (y_top, y_bot):
@@ -945,51 +1035,57 @@ class SvgDoc:
     # ==========================================================================
     def graph_node(self, cx, cy, r, label, style="white", sw=1.45, size=13, mono=False, bold=False):
         styles = {
-            "white":    (PAPER,       BW_INK,  BW_INK),
-            "filled":   (BW_INK,      BW_INK,  PAPER),
-            "gray":     (SURFACE_ALT, BW_INK,  BW_INK),
-            "muted":    (PAPER,       BW_MID,  BW_MID),
-            "blue":     (BLUE_SOFT,   BLUE,    BLUE),
-            "blue_mid": (BLUE_MID,    BLUE,    BLUE),
-            "red":      (RED_SOFT,    RED,     RED),
-            "green":    (GREEN_SOFT,  GREEN,   INK),
-            "amber":    (AMBER_SOFT,  AMBER,   INK),
+            "white":     (PAPER,       BW_INK,  BW_INK),
+            "filled":    (BW_INK,      BW_INK,  PAPER),
+            "gray":      (SURFACE_ALT, BW_INK,  BW_INK),
+            "muted":     (PAPER,       BW_MID,  BW_MID),
+            "blue":      (BLUE_SOFT,   BLUE,    BLUE),
+            "blue_tint": (BLUE_TINT,   BLUE,    BLUE),
+            "blue_mid":  (BLUE_MID,    BLUE,    BLUE),
+            "red":       (RED_SOFT,    RED,     RED),
+            "green":     (GREEN_SOFT,  GREEN,   GREEN),
+            "cyan":      (CYAN_SOFT,   CYAN,    CYAN),
+            "amber":     (AMBER_SOFT,  AMBER,   AMBER),
         }
         fill, stroke, tcol = styles.get(style, styles["white"])
+        sz = self._calib_size(size)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=sw, role="node")
-        self.txt(cx, cy + size * 0.35, label, size=size, weight=700 if (bold or style == "filled") else self._body_weight, color=tcol, align="middle", mono=mono)
-        return anchors(cx-r, cy-r, 2*r, 2*r)
+        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700 if (bold or style == "filled") else self._body_weight, color=tcol, align="middle", mono=mono, auto_scale=False)
+        return anchors(cx-r, cy-r, 2*r, 2*r, include_box=True)
 
     def fsm_node(self, cx, cy, r, code, label=None, style="white", double=False, code_size=14.5, label_size=12):
         styles = {
-            "white":    (PAPER,       INK,  INK),
-            "gray":     (SURFACE_ALT, INK,  INK),
-            "blue":     (BLUE_SOFT,   BLUE, BLUE),
-            "blue_mid": (BLUE_MID,    BLUE, BLUE),
-            "red":      (RED_SOFT,    RED,  RED),
-            "green":    (GREEN_SOFT,  GREEN, GREEN),
-            "amber":    (AMBER_SOFT,  AMBER, AMBER),
+            "white":     (PAPER,       INK,   INK),
+            "gray":      (SURFACE_ALT, INK,   INK),
+            "blue":      (BLUE_SOFT,   BLUE,  BLUE),
+            "blue_tint": (BLUE_TINT,   BLUE,  BLUE),
+            "blue_mid":  (BLUE_MID,    BLUE,  BLUE),
+            "red":       (RED_SOFT,    RED,   RED),
+            "green":     (GREEN_SOFT,  GREEN, GREEN),
+            "cyan":      (CYAN_SOFT,   CYAN,  CYAN),
+            "amber":     (AMBER_SOFT,  AMBER, AMBER),
         }
         fill, stroke, ccol = styles.get(style, styles["white"])
+        c_sz, l_sz = self._calib_size(code_size), self._calib_size(label_size)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.8, role="node")
         if double:
             self.circle(self.nodes, cx, cy, r - 4.5, fill="none", stroke=stroke, sw=1.2, role="node_inner")
         if label:
-            self.txt(cx, cy - 3, code, size=code_size, weight=700, color=ccol, align="middle", mono=True)
-            self.txt(cx, cy + 16, label, size=label_size, weight=self._label_weight, color=TEXT, align="middle")
+            self.txt(cx, cy - l_sz * 0.25, code, size=c_sz, weight=700, color=ccol, align="middle", mono=not _has_cjk(code), auto_scale=False)
+            self.txt(cx, cy + l_sz * 1.15, label, size=l_sz, weight=self._label_weight, color=TEXT, align="middle", auto_scale=False)
         else:
-            self.txt(cx, cy + code_size * 0.35, code, size=code_size, weight=700, color=ccol, align="middle", mono=True)
-        return anchors(cx-r, cy-r, 2*r, 2*r)
+            self.txt(cx, cy + c_sz * 0.35, code, size=c_sz, weight=700, color=ccol, align="middle", mono=not _has_cjk(code), auto_scale=False)
+        return anchors(cx-r, cy-r, 2*r, 2*r, include_box=True)
 
     # ==========================================================================
     # Space-Time / Execution Timeline Primitives
     # ==========================================================================
-    def time_grid(self, x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label="时钟周期 →", axis_y=18):
+    def time_grid(self, x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label="时钟周期", axis_y=18):
         """Top timeline axis + column headers + vertical dashed cycle gridlines."""
         ax_x2 = x0 + n_cols * col_w + 4
         self.wire(f"M{x0:.1f} {axis_y:.1f} H{ax_x2:.1f}", kind="aux", arrow=True, sw=1.25, layer=self.grid, role="axis")
         if axis_label:
-            self.txt(x0 - 8, axis_y + 4, axis_label, size=12, weight=self._label_weight, color=MUTED, align="end")
+            self.txt(x0 - 10, axis_y + 4, axis_label, size=12, weight=self._label_weight, color=MUTED, align="end")
         col_labels = labels or [f"C{c}" for c in range(1, n_cols + 1)]
         for i in range(n_cols + 1):
             gx = x0 + i * col_w
@@ -1001,9 +1097,9 @@ class SvgDoc:
         x, y = cx - w / 2.0, cy - h / 2.0
         use_fill = f"url(#{hatch})" if hatch else fill
         self.rect(self.nodes, x, y, w, h, fill=use_fill, stroke=stroke, sw=1.35, dash="4 2.5" if dashed else None, role="box")
-        sz = 11.5 if len(label) >= 5 else 12.5
-        self.txt(cx, cy + 4.2, label, size=sz, weight=700, color=txt_color, align="middle", mono=True)
-        return {"left": (x, cy), "right": (x + w, cy), "top": (cx, y), "bottom": (cx, y + h)}
+        sz = self._calib_size(11.5 if len(label) >= 5 else 12.5)
+        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=txt_color, align="middle", mono=not _has_cjk(label), auto_scale=False)
+        return anchors(x, y, w, h, include_box=True)
 
     def split_cell(self, cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32):
         """Half-shaded cell (e.g. write in 1st half-cycle, read in 2nd half-cycle)."""
@@ -1016,32 +1112,38 @@ class SvgDoc:
         if shade in ("left", "right"):
             self.line(self.nodes, cx, y, cx, y + h, stroke=GRID, sw=0.85, role="divider")
         self.rect(self.nodes, x, y, w, h, fill="none", stroke=INK, sw=1.35, role="box")
-        self.txt(cx, cy + 4.2, label, size=12.5, weight=700, color=INK, align="middle", mono=True)
-        return {"left": (x, cy), "right": (x + w, cy), "top": (cx, y), "bottom": (cx, y + h)}
+        sz = self._calib_size(12.5)
+        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=INK, align="middle", mono=not _has_cjk(label), auto_scale=False)
+        return anchors(x, y, w, h, include_box=True)
 
     # ==========================================================================
     # Hardware / Circuit Symbols (MUX, ALU, Adder, Pipeline Reg, Gates)
     # ==========================================================================
-    def pipe_reg(self, x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5):
-        self.rect(self.nodes, x, y, w, h, fill=SURFACE_ALT, stroke=INK, sw=1.7, role="box")
-        self.rect(self.nodes, x, y, w, 26, fill=INK, stroke=INK, sw=1.0, role="table_hdr")
-        self.txt(x + w / 2.0, y + 17.5, name, size=hdr_size, weight=700, color=PAPER, align="middle", mono=True)
-        result = anchors(x, y, w, h)
+    def pipe_reg(self, x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5, header_fill=HDR_DARK, header_text=None):
+        h_sz = self._calib_size(hdr_size)
+        f_sz = self._calib_size(field_size)
+        hdr_h = max(26, math.ceil(h_sz * 1.25 + 10))
+        if header_text is None:
+            header_text = PAPER if _is_dark(header_fill) else INK
+        self.rect(self.nodes, x, y, w, h, fill=SURFACE_ALT, stroke=INK, sw=1.65, role="box")
+        self.rect(self.nodes, x, y, w, hdr_h, fill=header_fill, stroke=INK, sw=1.2, role="table_hdr")
+        self.txt(x + w / 2.0, y + hdr_h / 2.0 + h_sz * 0.35, name, size=h_sz, weight=700, color=header_text, align="middle", mono=not _has_cjk(name), auto_scale=False)
+        result = anchors(x, y, w, h, include_box=True)
         if fields:
             for idx, (fy, lbl) in enumerate(fields):
                 result[f"in{idx+1}"] = (x, fy)
                 result[f"out{idx+1}"] = (x+w, fy)
                 lines = (lbl,) if isinstance(lbl, str) else lbl
-                top_b = fy - (len(lines) - 1) * (field_size * 0.56)
+                top_b = fy - (len(lines) - 1) * (f_sz * 0.56)
                 if idx > 0:
-                    self.line(self.nodes, x + 3, top_b - field_size - 2, x + w - 3, top_b - field_size - 2, stroke=BORDER, sw=0.9, role="divider")
+                    self.line(self.nodes, x + 3, top_b - f_sz - 2, x + w - 3, top_b - f_sz - 2, stroke=BORDER, sw=0.9, role="divider")
                 for li, line_s in enumerate(lines):
                     if line_s:
-                        self.txt(x + w / 2.0, top_b + li * (field_size + 2.5), line_s, size=field_size, weight=self._label_weight, color=TEXT, align="middle", mono=True)
+                        self.txt(x + w / 2.0, top_b + li * (f_sz + 2.5), line_s, size=f_sz, weight=self._label_weight, color=TEXT, align="middle", mono=not _has_cjk(line_s), auto_scale=False)
         self.clk_tick(x + w / 2.0, y + h, size=5.5)
         return result
 
-    def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5):
+    def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5, port_color=MUTED):
         ins = min(10, h * 0.16) if orient in ("right", "left") else min(10, w * 0.15)
         if orient == "right":
             pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
@@ -1054,27 +1156,29 @@ class SvgDoc:
         else:
             raise ValueError("mux orient must be right, left, up or down")
         self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.65, role="box")
-        result = anchors(x, y, w, h, pts)
+        result = anchors(x, y, w, h, pts, include_box=True)
         result["out"] = result[{"up":"top", "down":"bottom"}.get(orient, orient)]
+        sz = self._calib_size(lbl_size)
         if inputs:
             for i, (pos, lbl) in enumerate(inputs, 1):
                 result[f"in{i}"] = {"right": (x,pos), "left": (x+w,pos),
                                    "down": (pos,y), "up": (pos,y+h)}[orient]
                 if orient == "right":
-                    self.txt(x + 5, pos + 4, lbl, size=lbl_size, weight=700, color=RED, align="start", mono=True)
+                    self.txt(x + 5, pos + sz * 0.35, lbl, size=sz, weight=600, color=port_color, align="start", mono=True, auto_scale=False)
                 elif orient == "left":
-                    self.txt(x + w - 5, pos + 4, lbl, size=lbl_size, weight=700, color=RED, align="end", mono=True)
+                    self.txt(x + w - 5, pos + sz * 0.35, lbl, size=sz, weight=600, color=port_color, align="end", mono=True, auto_scale=False)
                 elif orient == "down":
-                    self.txt(pos, y + 14, lbl, size=lbl_size, weight=700, color=RED, align="middle", mono=True)
+                    self.txt(pos, y + sz + 3, lbl, size=sz, weight=600, color=port_color, align="middle", mono=True, auto_scale=False)
                 else:
-                    self.txt(pos, y + h - 5, lbl, size=lbl_size, weight=700, color=RED, align="middle", mono=True)
+                    self.txt(pos, y + h - 5, lbl, size=sz, weight=600, color=port_color, align="middle", mono=True, auto_scale=False)
         if title:
+            t_sz = self._calib_size(12)
             if title_in or orient in ("down", "up"):
                 tx = x + w * (0.64 if orient == "right" else (0.36 if orient == "left" else 0.5))
-                ty = y + h / 2.0 + (5 if orient != "down" else 7)
-                self.txt(tx, ty, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
+                ty = y + h / 2.0 + t_sz * 0.35
+                self.txt(tx, ty, title, size=t_sz, weight=self._module_weight, color=TEXT, align="middle", mono=not _has_cjk(title), auto_scale=False)
             else:
-                self.txt(x + w / 2.0, y - 7, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
+                self.txt(x + w / 2.0, y - 7, title, size=t_sz, weight=self._module_weight, color=TEXT, align="middle", mono=not _has_cjk(title), auto_scale=False)
         return result
 
     def alu(self, x, y, w, h, title="ALU", sub=None, fill=PAPER):
@@ -1086,38 +1190,44 @@ class SvgDoc:
         self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.7, role="box")
         cx = x + w * 0.58
         if sub:
-            self.txt(cx, y + h / 2.0 - 2, title, size=14, weight=self._module_weight, color=INK, align="middle", mono=True)
-            self.txt(cx, y + h / 2.0 + 16, sub, size=12, weight=self._label_weight, color=MUTED, align="middle")
+            t_sz, s_sz = self._calib_size(14), self._calib_size(12)
+            self.txt(cx, y + h / 2.0 - 2, title, size=t_sz, weight=self._module_weight, color=INK, align="middle", mono=not _has_cjk(title), auto_scale=False)
+            self.txt(cx, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", auto_scale=False)
         else:
-            self.txt(cx, y + h / 2.0 + 4.5, title, size=13 if w < 56 else 15, weight=self._module_weight, color=INK, align="middle", mono=True)
-        return anchors(x, y, w, h, pts, {"in1": ("left", .22), "in2": ("left", .78)})
+            t_sz = self._calib_size(13 if w < 56 else 15)
+            self.txt(cx, y + h / 2.0 + t_sz * 0.35, title, size=t_sz, weight=self._module_weight, color=INK, align="middle", mono=not _has_cjk(title), auto_scale=False)
+        return anchors(x, y, w, h, pts, {"in1": ("left", .22), "in2": ("left", .78)}, include_box=True)
 
     def adder(self, x, y, w, h, label="+", sub=None):
         ins = min(8, h * 0.15)
         pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
         self.poly(self.nodes, pts, fill=PAPER, stroke=INK, sw=1.65, role="box")
         if sub:
-            self.txt(x + w * 0.52, y + h / 2.0 - 1, label, size=16, weight=700, color=INK, align="middle", mono=True)
-            self.txt(x + w * 0.52, y + h / 2.0 + 15, sub, size=11.5, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+            l_sz, s_sz = self._calib_size(16), self._calib_size(11.5)
+            self.txt(x + w * 0.52, y + h / 2.0 - 1, label, size=l_sz, weight=700, color=INK, align="middle", mono=True, auto_scale=False)
+            self.txt(x + w * 0.52, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", mono=not _has_cjk(sub), auto_scale=False)
         else:
-            self.txt(x + w * 0.52, y + h / 2.0 + 5, label, size=17, weight=700, color=INK, align="middle", mono=True)
-        return anchors(x, y, w, h, pts, {"in1": ("left", .25), "in2": ("left", .75)})
+            l_sz = self._calib_size(17)
+            self.txt(x + w * 0.52, y + h / 2.0 + l_sz * 0.35, label, size=l_sz, weight=700, color=INK, align="middle", mono=True, auto_scale=False)
+        return anchors(x, y, w, h, pts, {"in1": ("left", .25), "in2": ("left", .75)}, include_box=True)
 
-    def cmp_circle(self, cx, cy, r=18, sym="==", kind="ctrl"):
-        fill = BLUE_SOFT if kind == "ctrl" else (RED_SOFT if kind == "fwd" else PAPER)
-        stroke = BLUE if kind == "ctrl" else (RED if kind == "fwd" else INK)
+    def cmp_circle(self, cx, cy, r=18, sym="==", kind="hw"):
+        fill = BLUE_SOFT if kind in ("ctrl", "blue") else (RED_SOFT if kind in ("fwd", "red") else PAPER)
+        stroke = BLUE if kind in ("ctrl", "blue") else (RED if kind in ("fwd", "red") else INK)
+        sz = self._calib_size(13)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.65, role="node")
-        self.txt(cx, cy + 4.5, sym, size=13, weight=700, color=stroke, align="middle", mono=True)
-        return anchors(cx-r, cy-r, 2*r, 2*r)
+        self.txt(cx, cy + sz * 0.35, sym, size=sz, weight=700, color=stroke, align="middle", mono=True, auto_scale=False)
+        return anchors(cx-r, cy-r, 2*r, 2*r, include_box=True)
 
-    def and_gate(self, x, y, w=38, h=36, kind="ctrl"):
-        fill = BLUE_SOFT if kind == "ctrl" else PAPER
-        stroke = BLUE if kind == "ctrl" else INK
+    def and_gate(self, x, y, w=38, h=36, kind="hw"):
+        fill = BLUE_SOFT if kind in ("ctrl", "blue") else PAPER
+        stroke = BLUE if kind in ("ctrl", "blue") else INK
         r = h / 2.0
         d = f"M{x:.1f} {y:.1f} H{x+w-r:.1f} A{r:.1f} {r:.1f} 0 0 1 {x+w-r:.1f} {y+h:.1f} H{x:.1f} Z"
         self.nodes.append(f'<path d="{d}" fill="{fill}" stroke="{stroke}" stroke-width="1.65" data-role="gate"/>')
-        self.txt(x + w * 0.43, y + h / 2.0 + 4.5, "&", size=14, weight=700, color=stroke, align="middle", mono=True)
-        result = anchors(x, y, w, h, ports={"in1": ("left", .25), "in2": ("left", .75)})
+        sz = self._calib_size(14)
+        self.txt(x + w * 0.43, y + h / 2.0 + sz * 0.35, "&", size=sz, weight=700, color=stroke, align="middle", mono=True, auto_scale=False)
+        result = anchors(x, y, w, h, ports={"in1": ("left", .25), "in2": ("left", .75)}, include_box=True)
         dx = max(0, r-w/2)
         offset = math.sqrt(max(0, r*r-dx*dx))
         result.update(top=(x+w/2, y+r-offset), bottom=(x+w/2, y+r+offset))
@@ -1131,7 +1241,7 @@ class SvgDoc:
         if box_w is None:
             widths = [self.measure_text(title, 13, self._module_weight)[0]]
             if sub:
-                widths.append(self.measure_text(sub, 11.5, self._label_weight, True)[0])
+                widths.append(self.measure_text(sub, 11.5, self._label_weight, not _has_cjk(sub))[0])
             box_w = math.ceil(max(widths) + 24)
         header = self.block(cx - box_w / 2.0, top_y, box_w, box_h, title,
                             sub=sub, kind=kind, title_size=13, sub_size=11.5)
@@ -1190,24 +1300,27 @@ class SvgDoc:
                 self.txt((x1+x2)/2, (y+y2)/2+offset, label, layer=labels, **style)
         return wires, labels
 
-    def diamond(self, cx, cy, w, h, title, sub=None, kind="ctrl", title_size=12.5, sub_size=11.5):
-        """Decision diamond for flowcharts; returns anchor coordinates."""
+    def diamond(self, cx, cy, w, h, title, sub=None, kind="hw", title_size=12.5, sub_size=11.5):
+        """Decision diamond for flowcharts; returns bbox and vertex anchor coordinates."""
         styles = {
-            "hw":   (PAPER,       INK,    1.6, INK),
-            "ctrl": (BLUE_SOFT,   BLUE,   1.6, BLUE),
-            "red":  (RED_SOFT,    RED,    1.6, RED),
-            "bw":   (PAPER,       BW_INK, 1.55, BW_INK),
+            "hw":     (PAPER,       INK,    1.6, INK),
+            "ctrl":   (BLUE_SOFT,   BLUE,   1.6, BLUE),
+            "blue":   (BLUE_SOFT,   BLUE,   1.6, BLUE),
+            "red":    (RED_SOFT,    RED,    1.6, RED),
+            "bw":     (PAPER,       BW_INK, 1.55, BW_INK),
             "bw_alt": (SURFACE_ALT, BW_INK, 1.55, BW_INK),
         }
-        fill, stroke, sw, tcol = styles.get(kind, styles["ctrl"])
+        fill, stroke, sw, tcol = styles.get(kind, styles["hw"])
+        t_sz, s_sz = self._calib_size(title_size), self._calib_size(sub_size)
         pts = f"{cx:.1f},{cy-h/2:.1f} {cx+w/2:.1f},{cy:.1f} {cx:.1f},{cy+h/2:.1f} {cx-w/2:.1f},{cy:.1f}"
         self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
         if sub:
-            self.txt(cx, cy - 2, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
-            self.txt(cx, cy + sub_size + 3, sub, size=sub_size, weight=self._label_weight, color=MUTED, align="middle", mono=True)
+            self.txt(cx, cy - 2, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
+            self.txt(cx, cy + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", mono=not _has_cjk(sub), auto_scale=False)
         else:
-            self.txt(cx, cy + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
+            self.txt(cx, cy + t_sz * 0.35, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
         return {
+            "x": cx - w / 2.0, "y": cy - h / 2.0, "w": w, "h": h,
             "top": (cx, cy - h / 2.0),
             "bottom": (cx, cy + h / 2.0),
             "left": (cx - w / 2.0, cy),
@@ -1242,13 +1355,15 @@ class SvgDoc:
         """Compact borderless inline legend: items = list of (wire_kind, label)."""
         if not items and not show_cross:
             return
+        l_sz = self._calib_size(12)
+        c_sz = self._calib_size(11.5)
         specs = []
         for kind, lbl in items:
             col = WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
-            w_est = 36 + self.measure_text(lbl, 12.5, self._label_weight)[0] + 18
+            w_est = 36 + self.measure_text(lbl, l_sz, self._label_weight, auto_scale=False)[0] + 18
             specs.append((kind, lbl, col, w_est))
         if show_cross:
-            specs.append(("cross", cross_label, MUTED, 56 + self.measure_text(cross_label, 11.5)[0]))
+            specs.append(("cross", cross_label, MUTED, 56 + self.measure_text(cross_label, c_sz, auto_scale=False)[0]))
         total_w = sum(s[3] for s in specs)
         rx = (self.w - 16) if right_x is None else right_x
         lx = rx - total_w + 10
@@ -1259,8 +1374,8 @@ class SvgDoc:
                 self.line(self.bg, lx + 20, y, lx + 32, y, stroke=INK, sw=1.3, role="legend")
                 self.line(self.bg, lx + 26, y - 6, lx + 26, y + 6, stroke=INK, sw=1.3, role="legend")
                 self.circle(self.bg, lx + 26, y, 2.3, fill=INK, stroke=INK, sw=0.5, role="legend")
-                self.txt(lx + 38, y + 4.5, lbl, size=11.5, color=MUTED)
+                self.txt(lx + 38, y + c_sz * 0.35, lbl, size=c_sz, color=MUTED, auto_scale=False)
             else:
                 self.wire(f"M{lx:.1f} {y:.1f} H{lx+28:.1f}", kind=st, arrow=True, layer=self.bg, role="legend")
-                self.txt(lx + 34, y + 4.5, lbl, size=12, weight=self._label_weight, color=col)
+                self.txt(lx + 34, y + l_sz * 0.35, lbl, size=l_sz, weight=self._label_weight, color=col, auto_scale=False)
             lx += w_est
