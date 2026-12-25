@@ -17,9 +17,15 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  13. [PRINT-FONT]    Label size at `data-print-mm` below the configured minimum (default 6.0 pt)
  14. [ARROW-CAP]     Arrowed wire uses protruding square/round linecap or refX too close to tip
  15. [ARROW-CRAMPED] Fallback arrowhead (error) or lead-in below 14 px (warning)
- 16. [LOW-CONTRAST]  Advisory for similar text and box colors
+ 16. [LOW-CONTRAST]  Warning for similar text and box colors
  17. [PROSE-WARN]    Advisory warning for verbose prose sentences or footnote prefixes inside diagrams
  18. [INVALID-PATH]  Malformed path data, skipped without stopping the rest of the audit
+ 19. [TXT-NODE]      Part of an outside label crosses a node or covers an activation
+ 20. [PILL-NODE]     A label mask obscures an earlier node outline or activation
+ 21. [PILL-ARROW]    A label mask obscures an earlier arrowhead
+ 22. [TXT-EDGE]      Tight clearance between text and a rectangular border
+ 23. [WIRE-GAP]      Parallel wire very close to a rectangular border
+ 24. [ARROW-OVERLAP] Arrowhead triangles obscure one another
 
 Usage:
   python audit_svg.py path/to/fig.svg [more.svg ...] [--min-pt 6.0] [--strict]
@@ -65,10 +71,13 @@ def rounded_corners(m, x, y, w, h, rx, ry):
 
 
 def overlaps(a, b, pad):
-    """Separating axes of the two transformed text rectangles."""
+    """Separating axes of two transformed text rectangles or arrowhead triangles."""
     for pts in (a, b):
-        for (x,y), (u,v) in zip(pts[:2], pts[1:3]):
+        for i, (x, y) in enumerate(pts):
+            u, v = pts[i-1]
             dx, dy = x-u, y-v
+            if dx == dy == 0:
+                continue
             pa, pb = ([dx*j-dy*i for i,j in shape] for shape in (a,b))
             if min(max(pa), max(pb)) - max(min(pa), min(pb)) <= pad*math.hypot(dx,dy):
                 return False
@@ -180,6 +189,77 @@ def crosses_polygon(x1, y1, x2, y2, pts):
     return False
 
 
+def _hits_outline(region, contour, inset):
+    """Clip each contour edge against an inset convex label or mask, in either winding."""
+    # Inward unit normals give signed distances in viewBox units even after transforms.
+    cx, cy = (sum(axis)/len(region) for axis in zip(*region))
+    planes = []
+    for i, (x, y) in enumerate(region):
+        u, v = region[i-1]
+        length = math.hypot(u-x, v-y)
+        if length < 1e-8:
+            continue
+        nx, ny = (v-y)/length, (x-u)/length
+        if (cx-x)*nx + (cy-y)*ny < 0:
+            nx, ny = -nx, -ny
+        planes.append((nx, ny, x*nx + y*ny + inset))
+    if len(planes) < 3:
+        return False
+    for j, (x, y) in enumerate(contour):
+        u, v = contour[j-1]
+        lo, hi = 0., 1.
+        for nx, ny, limit in planes:
+            a, b = x*nx + y*ny - limit, u*nx + v*ny - limit
+            if max(a, b) < 0:
+                break
+            if a < 0:
+                lo = max(lo, a/(a-b))
+            if b < 0:
+                hi = min(hi, a/(a-b))
+            if lo > hi:
+                break
+        else:
+            return True
+    return False
+
+
+def occlusion_errors(labels, nodes, masks, heads):
+    """Shared by the estimated static and shaped browser passes, in viewBox units."""
+    errors = []
+    # A curved wire stores its tip on the path and paints a separate triangle.
+    vertices = {tuple(p) for _, _, pts in heads if len(pts) == 3 for p in pts}
+    targets = [(order, role, pts, bounds(pts)) for order, role, pts in nodes + heads
+               if pts and not (role == "arrow" and len(pts) == 1 and tuple(pts[0]) in vertices)]
+    triangles = [(pts, box) for _, role, pts, box in targets if role == "arrow" and len(pts) == 3]
+    for i, (a, box) in enumerate(triangles):
+        for b, other in triangles[:i]:
+            if rect_overlap(box, other) and overlaps(a, b, .25):
+                errors.append(f"  [ARROW-OVERLAP] arrowheads near ({box[0]:.1f},{box[1]:.1f})")
+    for is_mask, items in ((False, labels), (True, masks)):
+        for order, name, region in items:
+            bb = bounds(region)
+            cx, cy = bb[0]+bb[2]/2, bb[1]+bb[3]/2
+            for index, role, contour, box in targets:
+                arrow = role == "arrow"
+                if (is_mask and index >= order) or (arrow and not is_mask):
+                    continue
+                if not rect_overlap(bb, box):
+                    continue
+                inside = in_polygon(cx, cy, contour)
+                if not is_mask and inside and role != "activation":
+                    continue  # Interior labels have a separate overflow check.
+                # A mask wholly within an ordinary node leaves its outline intact.
+                if not (inside and (arrow or role == "activation")) and not _hits_outline(
+                        region, contour, .1 if is_mask else 1.5):
+                    continue
+                code = "TXT-NODE"
+                if is_mask:
+                    code = "PILL-ARROW" if arrow else "PILL-NODE"
+                errors.append(f"  [{code}] {name} @({cx:.1f},{cy:.1f}) overlaps {role} "
+                              f"@({box[0]:.1f},{box[1]:.1f})")
+    return errors
+
+
 def quantize_angle(dx, dy):
     ang = math.degrees(math.atan2(dy, dx)) % 360.0
     return int(round(ang / 15.0)) % 24
@@ -243,6 +323,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     texts = []
     clk_tris = []
     pills = {}
+    contours, masks, heads = [], [], []
     wire_order = []
     polygons = []
     dots = []
@@ -303,9 +384,17 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             x, y, w, h = bounds(pts)
             check_canvas(label, (x, y, w, h))
             if role == "pill":
-                if el.get("fill") != "none" and opacity(el.get("fill-opacity", "1")) >= 0.85:
-                    pills[order + 1] = (x, y, x + w, y + h)
+                alpha = opacity(el.get("fill-opacity", "1")) * opacity(el.get("opacity", "1"))
+                fill = el.get("fill", "black").strip().lower()
+                if re.fullmatch(r"#[a-f0-9]{4}(?:[a-f0-9]{4})?", fill):
+                    alpha *= int(fill[-2:] if len(fill) == 9 else fill[-1]*2, 16)/255
+                elif fill.startswith("rgba(") and fill.endswith(")"):
+                    alpha *= opacity(re.split(r"[,/]", fill[:-1])[-1])
+                if fill not in ("none", "transparent") and alpha >= .85:
+                    masks.append((order, "pill", pts))
+                    pills[order + 1] = pts
             elif role in ("box", "table_hdr", "activation"):
+                contours.append((order, role, pts))
                 if rounded or abs(m[1]) > 1e-9 or abs(m[2]) > 1e-9:
                     polygons.append(pts)
                     rect_nodes.append((x, y, w, h, "polygon", pts))
@@ -321,9 +410,12 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             check_canvas(label, bb)
             if role == "clk":
                 clk_tris.append(bb)
-            elif role == "arrow-head":
-                fallback_arrowheads.append(bb)
+            elif role in ("arrow-head", "curve-tip"):
+                heads.append((order, "arrow", pts))
+                if role == "arrow-head":
+                    fallback_arrowheads.append(bb)
             elif role == "box":
+                contours.append((order, role, pts))
                 polygons.append(pts)
                 rect_nodes.append((*bb, "polygon", pts))
         elif tag in ("circle", "ellipse"):
@@ -340,6 +432,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             if role == "node" and (tag == "ellipse" or abs(rx-ry) > 1e-6 or abs(m[0]*m[1]+m[2]*m[3]) > 1e-6):
                 angles = [i*math.pi/32 for i in range(64)]
                 pts = [apply(m, cx+rw*math.cos(a), cy+rh*math.sin(a)) for a in angles]
+                contours.append((order, role, pts))
                 polygons.append(pts)
                 rect_nodes.append((*bounds(pts), "polygon", pts))
                 continue
@@ -351,11 +444,16 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 tap_dots.append((cx, cy))
             elif role == "node" or (role not in ("legend", "node_inner") and r >= 10):
                 circle_nodes.append((cx, cy, r))
+                contours.append((order, "node", [(cx+r*math.cos(i*math.pi/32), cy+r*math.sin(i*math.pi/32))
+                                                 for i in range(64)]))
         elif tag == "path":
             if el.get("data-marker-points"):
                 coords = numbers(el.get("data-marker-points"))
-                check_canvas(f"{label} arrowhead", bounds(
-                    [apply(m, x, y) for x, y in zip(coords[::2], coords[1::2])]))
+                points = [apply(m, x, y) for x, y in zip(coords[::2], coords[1::2])]
+                if points:
+                    check_canvas(f"{label} arrowhead", bounds(points))
+                for i in range(0, len(points)-2, 3):
+                    heads.append((order, "arrow", points[i:i+3]))
             try:
                 paths = parse_path_subpaths(el.get("d", ""))
             except ValueError as exc:
@@ -368,12 +466,17 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             if role == "gate":
                 for path in subpaths:
                     pts = [seg[:2] for seg in path]
+                    contours.append((order, role, pts))
                     rect_nodes.append((*bounds(pts), "gate", pts))
             elif subpaths and role.startswith("wire-") and role != "wire-grid":
                 has_end = "marker-end" in el.attrib or "data-tip-end" in el.attrib
                 has_start = "marker-start" in el.attrib or "data-tip-start" in el.attrib
                 tip_end = apply(m, *numbers(el.get("data-tip-end"))) if "data-tip-end" in el.attrib else None
                 tip_start = apply(m, *numbers(el.get("data-tip-start"))) if "data-tip-start" in el.attrib else None
+                if not el.get("data-marker-points"):
+                    for tip in (tip_start, tip_end):
+                        if tip:
+                            heads.append((order, "arrow", [tip]))
                 wire_order.append(order)
                 wires.append((wire_idx, role, subpaths, has_end, has_start, tip_end, tip_start))
                 if "marker-end" in el.attrib or "marker-start" in el.attrib:
@@ -479,6 +582,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                     f"(head height {tri_h_at_ref:.2f}px < sw {sw:.2f}px)"
                 )
 
+    labels = [(i, repr(t), text_quads[i]) for _, _, _, _, t, _, i, _ in texts if t.strip()]
+    errors.extend(occlusion_errors(labels, contours, masks, heads))
+
     # 1. Text vs Text overlap
     for i in range(len(texts)):
         for j in range(i + 1, len(texts)):
@@ -501,8 +607,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             if not txt.strip():
                 continue
             if order in pills and wire_order[w_i] < order - 1:
-                left, top, right, bottom = pills[order]
-                if left <= bx and top <= by and right >= bx + bw and bottom >= by + bh:
+                if all(in_polygon(*p, pills[order]) for p in text_quads[order]):
                     continue
             inv, local_bounds = text_frames[order]
             for x1, y1, x2, y2 in segs:
@@ -525,19 +630,18 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 errors.append(
                     f"  [WIRE-NODE] {role} ({x1:.0f},{y1:.0f})->({x2:.0f},{y2:.0f}) cuts {nk} ({rx:.0f},{ry:.0f},{rw:.0f}x{rh:.0f})"
                 )
-            elif nk in ("rect", "activation"):
-                if is_h and (abs(y1 - ry) < 2.0 or abs(y1 - (ry + rh)) < 2.0):
-                    ov = min(max(x1, x2), rx + rw) - max(min(x1, x2), rx)
-                    if ov > 8.0:
-                        errors.append(
-                            f"  [WIRE-EDGE] {role} y={y1:.0f} merges with box edge ({rx:.0f},{ry:.0f},{rw:.0f}x{rh:.0f}, ov={ov:.0f}px)"
-                        )
-                elif is_v and (abs(x1 - rx) < 2.0 or abs(x1 - (rx + rw)) < 2.0):
-                    ov = min(max(y1, y2), ry + rh) - max(min(y1, y2), ry)
-                    if ov > 8.0:
-                        errors.append(
-                            f"  [WIRE-EDGE] {role} x={x1:.0f} merges with box edge ({rx:.0f},{ry:.0f},{rw:.0f}x{rh:.0f}, ov={ov:.0f}px)"
-                        )
+            elif nk in ("rect", "activation") and (is_h or is_v):
+                # Only parallel runs count. An approaching wire may meet the border.
+                pos, low, high, a, b, start, end = (
+                    (y1, ry, ry+rh, x1, x2, rx, rx+rw) if is_h else
+                    (x1, rx, rx+rw, y1, y2, ry, ry+rh))
+                gap = max(low-pos, pos-high)
+                run = min(max(a, b), end) - max(min(a, b), start)
+                if run > 8 and abs(gap) < 2:
+                    errors.append(f"  [WIRE-EDGE] {role} merges with {nk} @({rx:g},{ry:g}) "
+                                  f"along {run:.1f}px")
+                elif run > 8 and 2 <= gap < 4:
+                    warnings.append(f"  [WIRE-GAP] {role} runs {gap:.1f}px from {nk} @({rx:g},{ry:g})")
         for cx, cy, r in circle_nodes:
             dist, _ = pt_to_seg_dist_and_t(cx, cy, x1, y1, x2, y2)
             if dist < max(1.0, r - 2.5):
@@ -692,6 +796,8 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             b = min(cand, key=lambda r: r[2] * r[3])
             if bx < b[0] - 2.5 or bx + bw > b[0] + b[2] + 2.5 or by < b[1] - 2.5 or by + bh > b[1] + b[3] + 2.5:
                 errors.append(f"  [TXT-OVERFLOW] '{s}' overflows box ({b[0]:.0f},{b[1]:.0f},{b[2]:.0f}x{b[3]:.0f})")
+            elif min(bx-b[0], b[0]+b[2]-bx-bw, by-b[1], b[1]+b[3]-by-bh) < 1.5:
+                warnings.append(f"  [TXT-EDGE] '{s}' close to border @({b[0]:g},{b[1]:g})")
         if order not in pills:
             # The last painted contour behind this label wins, including nested boxes.
             fill = next((paint for index, pts, paint in reversed(backgrounds)

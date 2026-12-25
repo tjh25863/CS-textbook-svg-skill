@@ -130,7 +130,7 @@ def visible_elements(root, warnings):
         if message not in warnings:
             warnings.append(message)
 
-    def walk(el, parent, inherited):
+    def walk(el, parent, inherited, parent_alpha=1.):
         tag = el.tag.split("}")[-1]
         if tag in {"defs", "marker", "pattern", "clipPath", "mask", "symbol", "title",
                    "metadata", "desc", "script", "linearGradient", "radialGradient"}:
@@ -144,8 +144,11 @@ def visible_elements(root, warnings):
             return
         style = dict(pair.split(":", 1) for pair in el.get("style", "").split(";") if ":" in pair)
         el.attrib.update({k.strip(): v.strip() for k, v in style.items()})
-        if el.get("display") == "none" or opacity(el.get("opacity", "1")) == 0:
+        alpha = parent_alpha * opacity(el.get("opacity", "1"))
+        if el.get("display") == "none" or alpha == 0:
             return
+        if parent_alpha != 1:
+            el.set("opacity", str(alpha))
         for name, value in inherited.items():
             el.attrib.setdefault(name, value)
         try:
@@ -161,7 +164,7 @@ def visible_elements(root, warnings):
             if tag in ("svg", "g", "a"):
                 attrs = {k: v for k, v in el.items() if k in _INHERITED}
                 for child in el:
-                    yield from walk(child, m, attrs)
+                    yield from walk(child, m, attrs, alpha)
                 return
             if el.get("visibility") in ("hidden", "collapse") or tag not in (
                     "rect", "polygon", "circle", "text", "path", "line", "polyline", "ellipse"):

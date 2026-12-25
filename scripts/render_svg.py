@@ -17,8 +17,10 @@ import xml.etree.ElementTree as ET
 
 
 if __package__:
+    from .audit_svg import occlusion_errors
     from .svg_units import length, numbers
 else:
+    from audit_svg import occlusion_errors
     from svg_units import length, numbers
 
 
@@ -179,11 +181,41 @@ _DOM_CHECK_JS = """() => {
     }
     const label = el => el.getAttribute('data-latex') || el.textContent.trim();
     const labels = visible('text, g[data-role="formula"]').filter(label).map(frame);
-    const shapes = visible('circle[data-role="node"], polygon[data-role="box"], path[data-role="gate"]').map(frame);
+    const shapes = visible('ellipse[data-role="node"], circle[data-role="node"], polygon[data-role="box"], path[data-role="gate"]').map(frame);
     const rects = visible('rect[data-role="box"], rect[data-role="table_hdr"], rect[data-role="activation"]').map(frame);
     const wires = visible('path[data-role^="wire-"], line[data-role^="wire-"], polyline[data-role^="wire-"]')
         .filter(p => p.getAttribute('data-role') !== 'wire-grid');
     const errs = [];
+    const order = new Map([...svg.querySelectorAll('*')].map((el,i) => [el,i]));
+    const xy = p => [p.x,p.y];
+    const quad = a => [0,2,3,1].map(i => xy(a.quad[i]));
+    function outline(a) {
+        const el = a.el, m = matrix(el);
+        if (el.tagName === 'polygon') return [...el.points].map(p => xy(m.transformPoint(p)));
+        if (el.tagName === 'rect' && !el.rx.baseVal.value && !el.ry.baseVal.value) return quad(a);
+        const len = el.getTotalLength(), count = Math.min(2048, Math.max(64, Math.ceil(len/2)));
+        return Array.from({length:count}, (_,i) => xy(m.transformPoint(el.getPointAtLength(i*len/count))));
+    }
+    function opaqueMask(el) {
+        const css = getComputedStyle(el);
+        if (css.fill === 'none') return false;
+        let alpha = Number(css.fillOpacity);
+        if (css.fill.startsWith('rgba(')) alpha *= parseFloat(css.fill.split(',').pop());
+        for (; el && el !== svg; el = el.parentElement) alpha *= Number(getComputedStyle(el).opacity);
+        return alpha >= .85;
+    }
+    const masks = visible('rect[data-role="pill"]').filter(opaqueMask)
+        .map(el => [order.get(el), 'pill', outline(frame(el))]);
+    const heads = visible('polygon[data-role="arrow-head"], polygon[data-role="curve-tip"]')
+        .map(el => [order.get(el), 'arrow', outline(frame(el))]);
+    for (const el of visible('path[data-marker-points]')) {
+        const m = matrix(el);
+        const points = el.getAttribute('data-marker-points').trim().split(/[ ,]+/).map(Number);
+        for (let i=0; i+5<points.length; i+=6) {
+            heads.push([order.get(el), 'arrow', [i,i+2,i+4].map(j =>
+                xy(m.transformPoint({x:points[j], y:points[j+1]})))]);
+        }
+    }
     for (const [i,a] of labels.entries()) {
         const name = label(a.el);
         if (a.quad.some(p => p.x < vx || p.y < vy || p.x > vx+vw || p.y > vy+vh))
@@ -205,8 +237,9 @@ _DOM_CHECK_JS = """() => {
                 errs.push('OVERFLOW: ' + name);
         }
         const pill = a.el.previousElementSibling;
-        if (pill?.matches('rect[data-role="pill"]') && getComputedStyle(pill).fill !== 'none'
-            && Number(getComputedStyle(pill).fillOpacity) >= .85) a.pill = frame(pill);
+        if (pill?.matches('rect[data-role="pill"]') && opaqueMask(pill) &&
+            getComputedStyle(pill).visibility === 'visible' && pill.getClientRects().length)
+            a.pill = frame(pill);
     }
     for (const p of wires) {
         const m = matrix(p), len = p.getTotalLength(), pts = [];
@@ -217,7 +250,10 @@ _DOM_CHECK_JS = """() => {
             const v = p.getAttribute(attr);
             if (v) {
                 const [x,y] = v.split(',').map(Number);
-                pts.push(m.transformPoint({x,y}));
+                const tip = m.transformPoint({x,y});
+                pts.push(tip);
+                if (!p.hasAttribute('data-marker-points'))
+                    heads.push([order.get(p), 'arrow', [xy(tip)]]);
             }
         }
         for (const a of labels) {
@@ -230,7 +266,9 @@ _DOM_CHECK_JS = """() => {
             })) errs.push('WIRE-TXT: ' + p.getAttribute('data-role') + ' hits ' + label(a.el));
         }
     }
-    return errs;
+    return {errs, masks, heads,
+        labels: labels.map(a => [order.get(a.el), label(a.el), quad(a)]),
+        nodes: [...shapes,...rects].map(a => [order.get(a.el), a.el.dataset.role, outline(a)])};
 }"""
 
 
@@ -304,7 +342,8 @@ def render_batch(
                         print(f"[HINT] {svg_p.name}: excess bottom whitespace (~{h - sug_h}px); consider height={sug_h} or --fit")
 
             if check_dom:
-                problems = page.evaluate(_DOM_CHECK_JS)
+                review = page.evaluate(_DOM_CHECK_JS)
+                problems = review.pop("errs") + occlusion_errors(**review)
                 if problems:
                     issues.append(f"{svg_p.name}: " + "; ".join(problems))
 

@@ -4,6 +4,17 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 
 ---
 
+## Combining views in a complex figure
+
+Choose a spatial relationship that makes the mechanism visible. Combine these techniques freely.
+
+- **Part and whole.** Expand a selected region beside its source, linking the boundaries to show exactly what the detail covers. Repeat for deeper levels while keeping the parent visible.
+- **Multiple paths to one object.** Draw a shared object once. Put distinct references or indexes on separate sides and give each traversal a clear lane. Keep object identity stable when a pointer changes.
+- **Address translation.** Align each field with the lookup it controls. Trace the selected entry through successive levels and carry unchanged fields directly to the result.
+- **Changes over time.** Keep the same coordinates for unchanged objects across snapshots. Isolate the move, update or ownership transfer. In a sequence, separate alternative paths with short guards and make any return to a shared path explicit.
+
+---
+
 ## Archetype 1 — Multi-Panel Morph / Structural Diff (`color`)
 **Use for**: Algorithm transformations, graph/tree traversals, local-search operators, data-structure mutations (insert/delete/rotate), problem formulation pipelines.
 
@@ -95,7 +106,7 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 **Visual Formula**:
 - Align participants across the top. Time runs downward. Choose the arrow geometry according to what the reader needs to compare.
 - When transmission time matters, place the arrow tail at the send time and the tip lower at the receive time. Use `seq_msg(..., y2=...)` to snap each end to the appropriate activation bar, or `edge(...)` for custom geometry. For a TCP handshake, align each state change with its local event. Keep flags and sequence numbers near the arrows and leave the protocol explanation to the accompanying text.
-- When only message order matters, use `lifeline(...)` and horizontal `seq_msg(...)` arrows. Use `activation_bar(...)` for actual processing intervals. Pass lifeline centers to `seq_msg` to meet the facing edges of the bars.
+- When only message order matters, use `lifeline(...)` and horizontal `seq_msg(...)` arrows. Use `activation_bar(...)` for actual processing intervals. For a run of horizontal messages, `seq_flow(...)` can space captions and arrows below a header. Pass lifeline centers to `seq_msg` to meet the facing edges of the bars.
 - Keep equivalent messages in the same style. Use `BLUE` for the state or event the reader should track. Place short state labels alongside the corresponding lifeline.
 
 ---

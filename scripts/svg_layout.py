@@ -1,5 +1,6 @@
 """Optional coordinate helpers. All distances use the drawing's own units."""
 
+import heapq
 import math
 
 
@@ -60,9 +61,51 @@ def anchors(x, y, w, h, vertices=None, ports=None, rx=0, *, include_box=False):
     return result
 
 
+def label_position(points, width, height, obstacles=(), gap=4, *, above_only=False):
+    """Center a label beside a straight orthogonal run, sliding past occupied intervals."""
+    if min(width, height) <= 0 or gap < 0:
+        raise ValueError("Use positive label dimensions and a nonnegative gap")
+    points = list(points)
+    boxes = list(obstacles)
+    runs = [(min(x,u), min(y,v), abs(u-x), abs(v-y))
+            for (x,y), (u,v) in zip(points, points[1:])]
+    candidates = []
+    for i, ((x, y), (u, v)) in enumerate(zip(points, points[1:])):
+        if x == u and y == v:
+            continue
+        vertical = x == u
+        if not vertical and y != v:
+            raise ValueError("Label positioning needs orthogonal segments")
+        if vertical and above_only:
+            continue
+        if vertical:
+            x, y, u = y, x, v
+        half, depth = (height/2, width/2) if vertical else (width/2, height/2)
+        lo, hi = min(x,u)+gap+half, max(x,u)-gap-half
+        if hi < lo:
+            continue
+        center = (x+u)/2
+        for sign in ([-1] if above_only else [-1, 1]):
+            cross = y + sign*(depth+gap)
+            blocked = []
+            for a,b,w,h in boxes + runs[:i] + runs[i+1:]:
+                if vertical:
+                    a,b,w,h = b,a,h,w
+                if b-gap-depth < cross < b+h+gap+depth:
+                    blocked.append((a-gap-half, a+w+gap+half))
+            # The nearest feasible center is either the midpoint or a boundary.
+            for pos in [center, lo, hi] + [p for pair in blocked for p in pair]:
+                if lo <= pos <= hi and not any(l < pos < r for l,r in blocked):
+                    point = (cross,pos) if vertical else (pos,cross)
+                    candidates.append(((vertical, abs(pos-center), -abs(x-u), i, sign), point))
+    if not candidates:
+        raise ValueError("No room for label along this route. Widen the lane or place it manually.")
+    return min(candidates)[1]
+
+
 def route_ortho(start, end, obstacles=(), gap=8):
-    """Find a short axis-aligned route with up to two bends past intermediate boxes."""
-    if gap < 0 or start == end:
+    """Try simple routes first, then search lanes along padded obstacle edges."""
+    if gap < 0 or tuple(start) == tuple(end):
         raise ValueError("Use distinct endpoints and a nonnegative clearance")
     x,y = start
     u,v = end
@@ -97,6 +140,41 @@ def route_ortho(start, end, obstacles=(), gap=8):
     routes = ([start, *bends, end] for bends in candidates())
     best = min((p for p in routes if all(clear(a,b) for a,b in zip(p,p[1:]))),
                key=score, default=None)
-    if not best:
-        raise ValueError("No clear route with at most two bends. Supply manual waypoints.")
-    return best
+    if best:
+        return best
+    if not clear(start, start) or not clear(end, end):
+        raise ValueError("An endpoint lies inside an obstacle or its clearance.")
+
+    # A staggered corridor may need more than two turns. Search only coordinates
+    # where a turn can change visibility. State includes the incoming axis.
+    xs = sorted({x, u, *(a for box in boxes for a in box[::2])})
+    ys = sorted({y, v, *(b for box in boxes for b in box[1::2])})
+    origin = (xs.index(x), ys.index(y), -1)
+    queue = [(0, 0, origin)]
+    cost = {origin: (0, 0)}
+    parent = {origin: None}
+    while queue:
+        turns, distance, state = heapq.heappop(queue)
+        if cost[state] != (turns, distance):
+            continue
+        i, j, axis = state
+        point = (xs[i], ys[j])
+        if point == tuple(end):
+            result = [end]
+            while parent[state] != origin:
+                prev = parent[state]
+                if prev[2] != state[2]:
+                    result.append((xs[prev[0]], ys[prev[1]]))
+                state = prev
+            return [start, *reversed(result)]
+        for a, b, direction in ((i-1,j,0), (i+1,j,0), (i,j-1,1), (i,j+1,1)):
+            if not (0 <= a < len(xs) and 0 <= b < len(ys)):
+                continue
+            neighbor = (a, b, direction)
+            other = (xs[a], ys[b])
+            new_cost = (turns + (axis not in (-1, direction)), distance + math.dist(point, other))
+            if (neighbor not in cost or new_cost < cost[neighbor]) and clear(point, other):
+                parent[neighbor] = state
+                cost[neighbor] = new_cost
+                heapq.heappush(queue, (*new_cost, neighbor))
+    raise ValueError("No clear route. Check endpoints and obstacle clearance.")

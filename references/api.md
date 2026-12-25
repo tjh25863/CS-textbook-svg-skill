@@ -56,7 +56,8 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 Import these optional functions from `svg_kit`. They return coordinates without drawing anything.
 
 - `distribute(start, end, sizes)` returns leading positions along either axis with equal gaps. A single item is centered.
-- `route_ortho(start, end, obstacles=(), gap=8)` finds a simple 0–2 bend path for `doc.ortho_wire` past intermediate `(x, y, w, h)` rectangles (excluding endpoint nodes). **Caveats**: it does not enforce port exit directions, endpoint-box clearance, the 14 px arrowhead lead-in, or separation from other wires. For dense routing around endpoint nodes or parallel buses, supply explicit orthogonal waypoints directly.
+- `route_ortho(start, end, obstacles=(), gap=8)` returns points for `doc.ortho_wire`. It tries up to two bends first, then searches along padded obstacle boundaries for routes with more turns. Supply intermediate `(x, y, w, h)` rectangles for nodes, text, arrowheads or reserved wire lanes. Exclude endpoint nodes. Check canvas limits, port directions and arrow lead-in yourself.
+- `label_position(points, width, height, obstacles=(), gap=4, *, above_only=False)` returns a label **center** beside an orthogonal run. It tries both sides and slides along the line, avoiding the other segments and supplied rectangles. Include any mask in the dimensions. For centered text without a mask, add `(ascent - descent) / 2` to the returned y for the baseline. Both helpers raise `ValueError` when no position fits.
 
 ### Routing, Edges & Arrows
 - `doc.wire(d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None)` — `d` accepts absolute and relative `M/L/H/V/Q/T/C/S/A` commands. Use open paths for arrows. Arcs are approximated by cubic segments. Curved tips use explicit triangles. Use `Z` only without arrows.
@@ -91,8 +92,9 @@ Import these optional functions from `svg_kit`. They return coordinates without 
   - With `box_h=None`, the header starts at 44 px with a subtitle or 36 px without one and grows for larger calibrated text. Use `box_w=None` to fit the labels. Explicit dimensions take precedence.
   - Returns `{"cx": cx, "top": top_y + resolved_height, "bot": bot_y}`. Place messages below the returned `top`.
 - `doc.activation_bar(cx, y1, y2, w=12, fill=BLUE_SOFT, stroke=BLUE)`
-- `doc.seq_msg(x1, x2, y, label, kind="data", arrow=True, label_offset=-7, size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None)`
-  - Supply lifeline centers, send time `y` and optional arrival time `y2`. Omit `y2` for a horizontal message. At export, each end snaps to the facing edge of the bar active at its own time, regardless of call order. A nonzero label offset allows for slope and label width. Use `snap=False` for explicit endpoints.
+- `doc.seq_flow(messages, top, *, gap=12, size=12, mono=False, kind="data", pill=True, obstacles=())` stacks horizontal `(source_x, target_x, label)` messages below `top` and returns their arrow y coordinates. Use the lowest header edge as `top`. Set lifeline positions yourself and draw activation bars first. Supply reserved rectangles for phase headings or other content. Text metrics are estimated unless inside `doc.font_metrics()`. The helper accounts for the mask and slides captions clear of activations. If an intermediate bar blocks a message or the caption cannot fit, adjust the layout or use explicit coordinates. Check the last row against the lifeline ends.
+- `doc.seq_msg(x1, x2, y, label, kind="data", arrow=True, label_offset=-7, size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None, label_x=None)`
+  - Supply lifeline centers, send time `y` and optional arrival time `y2`. Omit `y2` for a horizontal message. At export, each end snaps to the facing edge of the bar active at its own time, regardless of call order. A nonzero label offset allows for slope and label width. Set `label_x` to shift the caption along the arrow. Use `snap=False` for explicit endpoints.
 - `doc.diamond(cx, cy, w, h, title, sub=None, kind="hw", title_size=12.5, sub_size=11.5)` → returns `x, y, w, h` and vertex coordinates `top`, `bottom`, `left`, `right`
 - `doc.layer_stack(x, y, w, layers, layer_h=40, gap=6, title_size=13, sub_size=11.5)` — `layers`: `[(title[, sub[, kind]])]` → returns one dict per layer in a list. Each includes `x`, `y`, `w`, `h`, `cy` and the edge centers `left`, `right`, `top`, `bottom` as `(x, y)` tuples.
 
@@ -135,14 +137,21 @@ python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 
 ### `audit_svg.py` Checks
 
-Formulas participate in label checks as single groups. Static checks skip elements and groups with zero numeric or percentage opacity, including inline styles. Geometry checks approximate curves and do not include every stroke, marker or filter effect.
+Formulas participate in label checks as single groups. Static checks skip elements and groups with zero numeric or percentage opacity, including inline styles. Geometry checks approximate curves and do not include every stroke, marker or filter effect. Both passes check partial label overlap and painted masks using kit roles. Masks with at least 85% opacity may cover earlier grid lines and lifelines. Arrowhead geometry comes from `data-marker-points` or explicit kit triangles. Check custom markers and ambiguous label ownership visually.
+
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
 | `[TXT-TXT]` | Error | Two text elements overlap |
+| `[TXT-NODE]` | Error | An outside label crosses a node outline or text overlaps an activation |
+| `[PILL-NODE]` | Error | A mask hides a previously drawn node outline or activation |
+| `[PILL-ARROW]` | Error | A mask covers part of an earlier arrowhead |
+| `[TXT-EDGE]` | Warning | An interior label has less than 1.5 units of clearance from a rectangular border |
+| `[WIRE-GAP]` | Warning | A parallel wire runs 2 to under 4 units from a rectangular border for more than 8 units |
 | `[WIRE-TXT]` | Error | Wire or arrowhead tip crosses un-pilled text |
 | `[WIRE-NODE]` | Error | Wire cuts through a node or an arrow tip lands inside a node or activation bar |
 | `[WIRE-EDGE]` | Error | Wire merges collinearly with a box border (`> 8 px`) |
 | `[WIRE-OVERLAP]` | Error | Two wires overlap collinearly (H, V, or diagonal) |
+| `[ARROW-OVERLAP]` | Error | Arrowhead triangles overlap |
 | `[WIRE-ARROW]` | Error | Another wire passes through / obscures an arrowhead |
 | `[DOT-BAD]` | Error | Junction dot has `< 3` outgoing rays, sits on arrowhead, or sits on box edge |
 | `[T-NO-DOT]` | Error | Non-arrow wire ends on interior of another wire without a dot |

@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from audit_svg import audit_svg
-from svg_kit import SvgDoc, BLUE, BLUE_SOFT, BLUE_TINT, HDR_BG, HDR_DARK, INK, MUTED, PAPER, _retract_path, distribute, route_ortho
+from svg_kit import SvgDoc, BLUE, BLUE_SOFT, BLUE_TINT, HDR_BG, HDR_DARK, INK, MUTED, PAPER, _retract_path, distribute, label_position, route_ortho
 from svg_path import commands, parse_path_subpaths
 
 
@@ -133,6 +133,17 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(abs(pts[1][1]), 13)
         with self.assertRaises(ValueError):
             route_ortho((0,0),(80,0),[(-20,-20,40,40)])
+
+    def test_staggered_corridor_and_label_lanes(self):
+        boxes = [(10,65,50,20), (180,15,40,20), (80,30,50,40)]
+        path = route_ortho((30,50), (200,50), boxes, gap=5)
+        self.assertEqual(path, [(30,50), (30,25), (175,25), (175,50), (200,50)])
+        line = [(0,0), (180,0)]
+        self.assertEqual(label_position(line, 50, 14), (90,-11))
+        self.assertEqual(label_position(line, 50, 14, [(60,-22,60,22)]), (90,11))
+        self.assertEqual(label_position([(0,0),(0,80)], 20,12), (-14,40))
+        with self.assertRaises(ValueError):
+            label_position(line, 180, 12)
 
     def test_legend_and_highlight(self):
         doc = SvgDoc(font_profile="thesis")
@@ -266,6 +277,103 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(self.write(dark + white + text)[1])
         self.assertIn("LOW-CONTRAST", str(self.write(white + dark + text)[1]))
 
+    def occlusion_cases(self):
+        doc = SvgDoc(240,160)
+        doc.activation_bar(120,20,77)
+        doc.txt(120,86,"横跨",size=16,align="middle")
+        yield "TXT-NODE", doc
+        doc = SvgDoc(240,160)
+        doc.activation_bar(120,20,100)
+        doc.txt(129,65,"M",pill=True)
+        yield "PILL-NODE", doc
+        doc = SvgDoc(240,160)
+        doc.wire("M20 60H120")
+        doc.txt(122,65,"M",pill=True)
+        yield "PILL-ARROW", doc
+        doc = SvgDoc(240,160)
+        doc.line(doc.grid,120,10,120,110,role="wire-grid")
+        doc.txt(120,65,"M",pill=True)
+        yield "grid", doc
+
+    def test_partial_occlusion(self):
+        for code, doc in self.occlusion_cases():
+            with self.subTest(code=code):
+                doc.save(self.svg)
+                errors, warnings, *_ = audit_svg(self.svg)
+                if code == "grid":
+                    self.assertFalse(errors or warnings)
+                else:
+                    self.assertIn(f"[{code}]", str(errors))
+                    self.assertEqual(self.check()[0], 1)
+
+    def test_occlusion_contours_and_paint_order(self):
+        box = '<rect data-role="box" x="50" y="40" width="80" height="60"/>'
+        mask = '<rect data-role="pill" x="45" y="42" width="10" height="9" fill="white"/>'
+        self.assertIn("PILL-NODE", str(self.write(box+mask)[0]))
+        for content in (mask+box, box.replace("<rect", '<rect rx="30"')+mask,
+                        box+mask.replace('x="45"', 'x="65"'),
+                        box+mask.replace("white", "#ffffff00"),
+                        box+mask.replace("white", "rgba(255,255,255,0.2)"),
+                        box+'<g opacity=".2">'+mask+'</g>', box+mask.replace("white","none")):
+            self.assertFalse(self.write(content)[0])
+        label = '<text x="32" y="66" font-size="14">abc</text>'
+        self.assertIn("TXT-NODE", str(self.write(
+            '<g transform="rotate(30 80 60)">'+box+label+'</g>')[0]))
+        # A narrow activation can pass through the text without touching its corners or center.
+        self.assertIn("TXT-NODE", str(self.write(
+            '<rect data-role="activation" x="46" y="5" width="3" height="120"/>'
+            '<text x="30" y="70" font-size="16">abcdefghijk</text>')[0]))
+
+    def test_arrowhead_mask_geometry(self):
+        for path, start, x in (("M20 50H180", True, 20), ("M20 50Q100 10 180 50", False, 178)):
+            doc = SvgDoc(240,160)
+            doc.wire(path, arrow_start=start)
+            doc.rect(doc.texts, x, 48, 5, 5, role="pill")
+            doc.save(self.svg)
+            self.assertEqual(str(audit_svg(self.svg)[0]).count("PILL-ARROW"), 1)
+        # Cover just the wide base corner, clear of the shaft and tip.
+        doc = SvgDoc(240,160)
+        doc.wire("M20 50H180")
+        doc.rect(doc.texts,172,51.5,2,2,role="pill")
+        doc.save(self.svg)
+        self.assertIn("PILL-ARROW", str(audit_svg(self.svg)[0]))
+
+    def test_parallel_arrowheads(self):
+        for gap in (4, 8):
+            doc = SvgDoc(240,160)
+            doc.block(180,20,52,100,"X")
+            for y in (50,50+gap):
+                doc.wire(f"M20 {y}H180")
+            doc.save(self.svg)
+            errors = audit_svg(self.svg)[0]
+            if gap == 4:
+                self.assertIn("ARROW-OVERLAP", str(errors))
+            else:
+                self.assertFalse(errors)
+
+    def test_tight_clearance_is_warning(self):
+        errors, warnings, *_ = self.write(
+            '<rect data-role="box" x="40" y="40" width="120" height="60"/>'
+            '<text x="41" y="60" font-size="16">X</text>'
+            '<path d="M20 37H180" data-tip-end="186,37" data-role="wire-data"/>')
+        self.assertFalse(errors)
+        for code in ("TXT-EDGE", "WIRE-GAP"):
+            self.assertIn(code, str(warnings))
+        self.assertEqual(self.check()[0], 1)
+
+    @unittest.skipUnless(os.getenv("SVG_BROWSER_TESTS") == "1", "optional Playwright test")
+    def test_browser_occlusions(self):
+        from render_svg import render_batch, DomCheckError
+        paths = []
+        for code, doc in self.occlusion_cases():
+            paths.append(self.svg.with_name(code+".svg"))
+            doc.save(paths[-1])
+        with self.assertRaises(DomCheckError) as error:
+            render_batch(paths)
+        for code in ("TXT-NODE","PILL-NODE","PILL-ARROW"):
+            self.assertIn(f"[{code}]", str(error.exception))
+        self.assertNotIn("grid.svg", str(error.exception))
+
     def test_bad_path_keeps_auditing(self):
         errors, _, minimum, _ = self.write(
             '<path id="broken" d="M0 0 X10 10"/><path d="M10 10 L20"/>'
@@ -373,6 +481,27 @@ class AuditTests(unittest.TestCase):
             doc.save(self.svg)
             self.assertFalse(audit_svg(self.svg)[0])
 
+    def test_sequence_flow(self):
+        doc = SvgDoc(520,340)
+        doc.activation_bar(250,50,75)
+        doc.activation_bar(50,20,305)
+        doc.activation_bar(450,20,305)
+        rows = doc.seq_flow([(50,450,"卸载旧盘"), (450,50,"OK")], top=40, size=18,
+                            obstacles=[(120,105,100,42)])
+        self.assertGreater(rows[1], 147+18)
+        doc.save(self.svg)
+        self.assertFalse(audit_svg(self.svg)[0])
+        xml = ET.parse(self.svg)
+        self.assertLess(abs(float(xml.find("{*}text").get("x"))-250), 100)
+        self.assertGreater(abs(float(xml.find("{*}text").get("x"))-250), 40)
+        self.assertIn("444.00",xml.find(".//*[@data-tip-end]").get("data-tip-end"))
+        before = doc.to_svg()
+        with self.assertRaisesRegex(ValueError, "Intermediate activation"):
+            doc.seq_flow([(50,450,"blocked")], top=30)
+        with self.assertRaises(ValueError):
+            doc.seq_flow([(50,450,"first"),(50,58,"too wide")], top=150)
+        self.assertEqual(doc.to_svg(), before)
+
     def test_sloping_messages(self):
         for left, right in [(80,300),(300,80)]:
             doc = SvgDoc(400,180)
@@ -455,6 +584,7 @@ class AuditTests(unittest.TestCase):
             self.assertGreater(doc.measure_text("WWW")[0],doc.measure_text("iii")[0])
             doc.block(30,30,None,None,"混合 Mixed",sub="Proxy")
             doc.seq_msg(50,300,110,"WiWi",y2=150)
+            doc.seq_flow([(50,300,"中英 Mixed"),(300,50,"ACK")], top=165, size=18)
             measured = doc.to_svg()
         self.assertEqual(measured, doc.to_svg())
         doc.save(self.svg)

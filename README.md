@@ -116,7 +116,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 图的复杂度由内容决定。需要看清多个模块如何协作时，鼓励把完整的交互过程画在一张图里，用分组和布线理清复杂关系。子图之间没有连线关系时，通常分开绘制。需要直接对照或共用坐标轴时，可以并排展示。
 
-[布局参考](references/diagram-archetypes.md) 整理了 10 类常见图形。可以根据内容组合布局或自行设计。
+[布局参考](references/diagram-archetypes.md) 整理了 10 类常见图形。可以根据内容组合布局或自行设计。复杂图可用 [布局辅助工具](references/api.md) 绕开障碍、为连线标签找位置，或自动排布时序图中的水平消息。
 
 默认优先使用内置配色（`color`），用中性色画主体，蓝色突出重点或控制路径，红色标记反馈或异常。需要追踪多条依赖关系时，选用绿、青、琥珀色（`semantic`）。指定黑白风格时使用 `bw`。
 
@@ -134,7 +134,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 如何看检查结果
 
-[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。启用浏览器渲染后，还会按实际字体测量文本边界。`--strict` 会把警告计入失败。文字密度、连续多行说明等提示仅供参考，不影响检查结果。
+[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。静态检查和浏览器复检都会检查文字是否局部压住节点、标签白底是否挡住节点轮廓、激活框或箭头。浏览器复检会按实际字体测量文本边界。`--strict` 会把警告计入失败。文字密度、连续多行说明等提示仅供参考，不影响检查结果。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -142,6 +142,6 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 | `PARTIAL` | 已完成静态检查，但渲染或所需导出未完成。检查 Playwright、浏览器和命令参数。 |
 | `FAIL` | 检查发现错误。根据输出中的规则名、文字和坐标定位问题。 |
 
-[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。手写 SVG 可用 `data-role` 标明连线和节点。复杂样式、相对单位和复用符号仍需人工复核。交稿前请按实际尺寸查看成图，并对照正文核实数据、连接关系和时序。
+[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。手写 SVG 可用 `data-role` 标明连线和节点。复杂样式、相对单位和复用符号仍需人工复核。交稿前，先缩小看构图和视觉重心，再按阅读尺寸对照正文核实数据、连接关系和时序，最后放大检查连线汇合处、箭头端点和密集标注。
 
 [Skill 设计原则](SKILL.md) · [绘图 API 与检查规则](references/api.md) · [配色、字体与尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)

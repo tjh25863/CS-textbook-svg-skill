@@ -20,12 +20,12 @@ import xml.etree.ElementTree as ET
 
 if __package__:
     from . import svg_latex
-    from .svg_layout import anchors, distribute, route_ortho
+    from .svg_layout import anchors, distribute, label_position, route_ortho
     from .svg_path import commands, trim
     from .svg_units import DEFAULT_MIN_PT, paint_luma
 else:
     import svg_latex
-    from svg_layout import anchors, distribute, route_ortho
+    from svg_layout import anchors, distribute, label_position, route_ortho
     from svg_path import commands, trim
     from svg_units import DEFAULT_MIN_PT, paint_luma
 
@@ -505,6 +505,12 @@ class SvgDoc:
         (self.texts if layer is None else layer).append(svg)
         return box
 
+    @staticmethod
+    def _pill_extents(sz, ascent, descent, measured):
+        if measured:
+            return max(ascent + 1, sz * .88), max(descent + 1, sz * .32)
+        return sz * .88, sz * .32
+
     def txt(
         self, x, y, s, size=13, weight=400, color=TEXT, align="start",
         mono=False, math=False, cls="", layer=None,
@@ -532,8 +538,7 @@ class SvgDoc:
         if measured:
             ca += f' data-advance="{w_est:.3f}"'
         if pill:
-            top = max(ascent + 1, sz * .88) if measured else sz * .88
-            bottom = max(descent + 1, sz * .32) if measured else sz * .32
+            top, bottom = self._pill_extents(sz, ascent, descent, measured)
             px = x - w_est / 2 - 4 if align == "middle" else (x - w_est - 4 if align == "end" else x - 4)
             tgt.append(
                 f'<rect x="{px:.1f}" y="{y - top:.1f}" width="{w_est + 8:.1f}" height="{top + bottom:.1f}" '
@@ -1255,8 +1260,47 @@ class SvgDoc:
         self._activations.append((left, right, y1, y2))
         self.rect(self.nodes, left, y1, w, y2 - y1, fill=fill, stroke=stroke, sw=1.25, role="activation")
 
+    def seq_flow(self, messages, top, *, gap=12, size=12, mono=False, kind="data",
+                 pill=True, obstacles=()):
+        """Stack ordered horizontal messages below top, returning their arrow y positions."""
+        if gap < 0:
+            raise ValueError("Use a nonnegative row gap")
+        reserved = sorted(obstacles, key=lambda b: b[1])
+        bars = [(a, t, b-a, bottom-t) for a,b,t,bottom in self._activations]
+        sz = self._calib_size(size)
+        rows = []
+        for x1, x2, label in messages:
+            if x1 == x2:
+                raise ValueError("Messages need distinct lifelines")
+            left, right = sorted((x1, x2))
+            width, up, down = self.measure_text(label, size, self._label_weight, mono)
+            if pill:
+                up, down = self._pill_extents(sz, up, down, self._measure is not None)
+                width += 8
+            # Reserve the full row for the caption, shaft and arrowhead.
+            offset = down + 6
+            start = top + gap
+            for x, y, w, h in reserved:
+                if x < right and x+w > left and y < start+up+offset+4+gap and y+h+gap > start:
+                    start = y+h+gap
+            y = start + up + offset
+            if any(left < a and b < right and t-3 < y < bottom+3
+                   for a,b,t,bottom in self._activations):
+                raise ValueError(f"Intermediate activation blocks {label!r} at y={y:g}. Set its time manually.")
+            cx = None
+            if label:
+                # Use the measured caption baseline and keep both ends clear of bars.
+                cx, _ = label_position([(left, y), (right, y)], width, up+down,
+                                       bars+reserved, gap=6, above_only=True)
+            rows.append((x1, x2, y, label, offset, cx))
+            top = y + 4
+        for x1, x2, y, label, offset, cx in rows:
+            self.seq_msg(x1, x2, y, label, kind=kind, label_offset=-offset,
+                         size=size, mono=mono, pill=pill, label_x=cx)
+        return [row[2] for row in rows]
+
     def seq_msg(self, x1, x2, y, label, kind="data", arrow=True, label_offset=-7,
-                size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None):
+                size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None, label_x=None):
         """Optional y2 marks arrival. Each end meets the bar active at its own time."""
         y2 = y if y2 is None else y2
         if x1 == x2:
@@ -1272,7 +1316,7 @@ class SvgDoc:
             if y != y2 and label_offset:
                 extent = ascent if label_offset > 0 else descent
                 label_offset = math.copysign(max(abs(label_offset), extent+3), label_offset)
-        self._messages.append((x1, x2, y, y2, kind, arrow, snap, label, label_offset, style, width))
+        self._messages.append((x1, x2, y, y2, kind, arrow, snap, label, label_offset, style, width, label_x))
 
     def _sequence_layers(self):
         def facing_edge(x, y, rightward):
@@ -1284,7 +1328,7 @@ class SvgDoc:
             return x
 
         wires, labels = [], []
-        for x1, x2, y, y2, kind, arrow, snap, label, offset, style, width in self._messages:
+        for x1, x2, y, y2, kind, arrow, snap, label, offset, style, width, label_x in self._messages:
             if snap:
                 forward = x1 < x2
                 x1 = facing_edge(x1, y, forward)
@@ -1294,10 +1338,11 @@ class SvgDoc:
             self.wire(f"M{x1:.1f} {y:.1f} L{x2:.1f} {y2:.1f}", kind=kind, arrow=arrow, layer=wires)
             if label:
                 # Keep a horizontal caption clear of the sloping line across its full width.
-                if y != y2 and offset:
-                    clearance = abs((y2-y)/(x2-x1))*(width/2+4)
-                    offset += math.copysign(clearance, offset)
-                self.txt((x1+x2)/2, (y+y2)/2+offset, label, layer=labels, **style)
+                cx = (x1+x2)/2 if label_x is None else label_x
+                slope = (y2-y)/(x2-x1)
+                if slope and offset:
+                    offset += math.copysign(abs(slope)*(width/2+4), offset)
+                self.txt(cx, y+slope*(cx-x1)+offset, label, layer=labels, **style)
         return wires, labels
 
     def diamond(self, cx, cy, w, h, title, sub=None, kind="hw", title_size=12.5, sub_size=11.5):

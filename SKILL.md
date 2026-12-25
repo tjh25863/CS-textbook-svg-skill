@@ -12,9 +12,9 @@ description: >-
 
 ## Design principles
 
-Aim for diagrams that are technically accurate, easy to understand and visually appealing. Use your judgment to suit the subject, audience and surrounding document.
+**Think through the design before drawing.** Understand the subject and its underlying logic. Choose an intuitive, clear, visually appealing and expressive way to convey it. Decide what to include, which visual forms to use, where the eye should land first and how it should move through the figure. Plan the overall composition, spatial relationships and routing together. For complex subjects, mentally compare plausible layouts by how well they reveal the mechanism, guide reading, use space and balance the composition. Show alternatives only when useful or requested. Use the available components and layouts creatively, adapting or reinventing them to suit the content.
 
-Respect the user's content, language, dimensions and formats. For revisions, preserve what the user wants to keep.
+Keep the diagram technically accurate and suited to its audience and surrounding document. Respect the user's content, language, dimensions and formats. For revisions, preserve what the user wants to keep.
 
 - Identify the reader’s question and the relationships that answer it. **Assume readers have the surrounding text.** Leave symbol definitions, default settings, derivations and commentary to the prose or caption. Add context for standalone reading only when requested.
 - When planning figures for a report, use the available project code, report template and assignment requirements to spot what a diagram would clarify, especially how the system is structured and how it works. Choose the figure types, count and placement accordingly.
@@ -49,7 +49,7 @@ See [Visual System](references/visual-system.md) for palettes, fonts and sizing.
 
 ## Build and check
 
-For repeatable geometry, use [svg_kit.py](scripts/svg_kit.py) with the [API reference](references/api.md). Direct SVG is also fine. Use the kit’s `data-role` labels when you want wire and node checks. Add the skill's `scripts` directory to the Python import path and save to the path in `sys.argv[1]` when using [check.py](scripts/check.py). The existing [graph](examples/demo_bw_graph.py), [architecture](examples/demo_color_arch.py) and [pipeline](examples/demo_semantic_pipeline.py) generators show the calling convention.
+For repeatable geometry, use [svg_kit.py](scripts/svg_kit.py) with the [API reference](references/api.md). Direct SVG is also fine. Use the kit’s `data-role` labels for geometry checks. For dense layouts, consider `route_ortho`, `label_position` or `seq_flow` and measure mixed fonts with `doc.font_metrics()`. Add the skill's `scripts` directory to the Python import path and save to the path in `sys.argv[1]` when using [check.py](scripts/check.py). The existing [graph](examples/demo_bw_graph.py), [architecture](examples/demo_color_arch.py) and [pipeline](examples/demo_semantic_pipeline.py) generators show the calling convention.
 
 ```powershell
 python "<skill_dir>/scripts/check.py" my_diagram.py out.svg --scale 2
@@ -64,6 +64,6 @@ python "<skill_dir>/scripts/check.py" my_diagram.py out.svg --scale 2
 1. Trace each key path from source to destination. Check direction, missing links, unintended gaps and unexplained branches against the source.
 2. **Review the figure with its text.** Hide each annotation in turn. Omit it if the prose can convey its meaning without making the reader jump back and forth.
 3. Verify relevant units, scale, totals, conditions, state transitions and message order. Automated geometry checks cannot establish technical correctness.
-4. Open the rendered PNG when available and inspect the whole figure at its intended size. Does the composition feel balanced? Does the eye land on the right details? Refine awkward gaps, crowding or competing accents. Check legibility, clipping and arrow endpoints. Explain any unresolved limitation.
+4. **Inspect the rendered PNG at several scales** when available, even after a clean audit. At thumbnail size, check balance, density and focus. At reading size, follow the intended path and check labels and emphasis. Zoom into busy junctions, arrow tips, table cells and message labels near activation bars. A label background may cover a grid or lifeline, but keep it clear of node outlines, activations and arrowheads. Fix issues and review the new render. Report any remaining limitations.
 
 Deliver the requested formats. When unspecified, an editable SVG and a PNG preview are usually useful. Include the generator when reproducibility matters.
