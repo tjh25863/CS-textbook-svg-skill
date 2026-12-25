@@ -94,7 +94,7 @@ Use these layouts as starting points. Follow the subject's visual conventions an
 
 **Visual Formula**:
 - Align participants across the top. Time runs downward. Choose the arrow geometry according to what the reader needs to compare.
-- When transmission time matters, place the arrow tail at the send time and the tip lower at the receive time. Use `edge(...)` between the two time axes. For a TCP handshake, align each state change with its local event. Keep flags and sequence numbers near the arrows and leave the protocol explanation to the accompanying text.
+- When transmission time matters, place the arrow tail at the send time and the tip lower at the receive time. Use `seq_msg(..., y2=...)` to snap each end to the appropriate activation bar, or `edge(...)` for custom geometry. For a TCP handshake, align each state change with its local event. Keep flags and sequence numbers near the arrows and leave the protocol explanation to the accompanying text.
 - When only message order matters, use `lifeline(...)` and horizontal `seq_msg(...)` arrows. Use `activation_bar(...)` for actual processing intervals. Pass lifeline centers to `seq_msg` to meet the facing edges of the bars.
 - Keep equivalent messages in the same style. Use `BLUE` for the state or event the reader should track. Place short state labels alongside the corresponding lifeline.
 

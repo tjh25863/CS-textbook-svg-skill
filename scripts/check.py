@@ -37,7 +37,7 @@ def main():
     ap.add_argument("output", nargs="?", help="Optional output .svg path (when source is a .py script)")
     ap.add_argument("--scale", type=float, default=2.0, help="PNG scale factor (default: 2.0)")
     ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum label size in pt at placement width (default: 6.5)")
-    ap.add_argument("--strict", action="store_true", help="Fail on advisory warnings as well as errors")
+    ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding editorial notes")
     ap.add_argument("--pdf", action="store_true", help="Also export embedded-font vector .pdf")
     ap.add_argument("--gray", action="store_true", help="Also export a grayscale preview (*_gray.png)")
     ap.add_argument("--fit", action="store_true", help="Auto-crop SVG viewBox tightly to rendered content")

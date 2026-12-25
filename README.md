@@ -1,8 +1,10 @@
 # CS-textbook-svg-skill
 
-为计算机教材、课程报告和论文绘制**可编辑的 SVG 插图**。用自然语言向 Agent 描述算法、数据通路或协议交互，也可以直接用 Python 控制图形、连线和排版。
+采用计算机教材的图示风格，为课程报告和课程设计论文绘制**可编辑的 SVG 插图**。
 
-*An Agent Skill and Python toolkit for computer science diagrams, with SVG layout checks and optional PNG and PDF export.*
+你可以用自然语言向 Agent 描述算法、数据通路或协议交互，也可以直接用 Python 控制图形、连线和排版。
+
+*An Agent Skill and Python toolkit for creating editable, textbook-style SVG diagrams for course reports and design project papers.*
 
 [作为 Skill 使用](#作为-skill-使用) · [运行 Python 示例](#运行-python-示例) · [更多效果图](#更多效果图) · [绘图 API](references/api.md) · [MIT 许可](LICENSE)
 
@@ -30,7 +32,7 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 > 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图
 
-如果已有论文段落或草图，可以一并提供。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
+你也可以附上草图，或提供报告、论文中的相关段落。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
 
 ## 运行 Python 示例
 
@@ -43,7 +45,7 @@ cd CS-textbook-svg-skill
 
 ### 生成 SVG
 
-建议使用 Python 3.10 或更高版本。[绘图库](scripts/svg_kit.py)和静态检查脚本只用 Python 标准库。
+建议使用 Python 3.10 或更高版本。[绘图库](scripts/svg_kit.py)和静态检查脚本在常规使用时只需要 Python 标准库。
 
 ```bash
 python scripts/check.py examples/demo_bw_graph.py out_bw.svg --skip-render --strict
@@ -78,6 +80,14 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 对已有 SVG 使用 `--fit` 时，默认另存 `out_tlb_fit.svg` 和同名 PNG。只有同时指定 `--in-place` 才会改写原 SVG。
 
+### 可选的公式排版与字体测量
+
+简单上下标可直接用 SVG 文本，仍能逐字编辑。分式、矩阵和多行公式可选用本机的 LaTeX 或 XeLaTeX 排版，需要安装 `amsmath`、`amssymb` 和 `dvisvgm`。仅编译可信的公式和宏定义。
+
+公式以矢量路径嵌入 SVG，并保留 LaTeX 源码。修改公式时，编辑生成脚本后重新出图。查看成图或导出 PNG、PDF 无需安装 TeX。
+
+中英文混排或表格较密时，可用浏览器测量实际文字宽度，辅助确定模块和表格尺寸。详见[文字与公式接口](references/api.md#typography)。
+
 ## 更多效果图
 
 以下两张图仅作展示。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py) 和 [TLB 地址转换图](examples/demo_color_arch.py)。
@@ -96,7 +106,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 选择布局和配色
 
-插图应准确、易懂，也要美观。根据内容、读者和领域惯例灵活选择图形，用比例、对齐和留白平衡画面，让字号、线条和配色自然地引导视线。
+插图应准确、易懂，也要美观。根据内容、读者和领域惯例灵活选择图形，用比例、对齐和留白平衡画面，让字号、线条和配色自然地引导视线。同一篇报告或论文中的多张图，按最终版面大小对照字号、线宽、箭头和配色含义，构图可以各有不同。
 
 [布局参考](references/diagram-archetypes.md) 整理了 10 类常见图形。可以根据内容组合布局或自行设计。
 
@@ -116,7 +126,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 如何看检查结果
 
-[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。启用浏览器渲染后，还会按实际字体测量文本边界。`--strict` 会将警告也计入失败。
+[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。启用浏览器渲染后，还会按实际字体测量文本边界。`--strict` 会把警告计入失败。文字密度、连续多行说明等提示仅供参考，不影响检查结果。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -124,6 +134,6 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 | `PARTIAL` | 已完成静态检查，但渲染或所需导出未完成。检查 Playwright、浏览器和命令参数。 |
 | `FAIL` | 检查发现错误。根据输出中的规则名、文字和坐标定位问题。 |
 
-[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。旋转文字、嵌套变换和自定义路径可能导致误报或漏报。交稿前请按实际尺寸查看成图，并对照正文核实数据、连接关系和时序。
+[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。手写 SVG 可用 `data-role` 标明连线和节点。复杂样式、相对单位和复用符号仍需人工复核。交稿前请按实际尺寸查看成图，并对照正文核实数据、连接关系和时序。
 
 [Skill 设计原则](SKILL.md) · [绘图 API 与检查规则](references/api.md) · [配色、字体与尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)

@@ -12,7 +12,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
   8. [T-NO-DOT]      Wire terminating on interior of another wire without a junction dot
   9. [WIRE-STUB]     Dangling non-arrow trunk wire endpoint floating in empty space
  10. [CLK-HIT]       Non-control wire or text colliding with a clock triangle
- 11. [OUT-CANVAS]    Text extending outside the SVG viewBox
+ 11. [OUT-CANVAS]    Visible geometry extending outside the SVG viewBox
  12. [TXT-OVERFLOW]  Text overflowing a box, header, circle or polygon
  13. [PRINT-FONT]    Label size at `data-print-mm` below minimum readable floor (default 6.5 pt)
  14. [ARROW-CAP]     Arrowed wire uses protruding square/round linecap or refX too close to tip
@@ -34,89 +34,44 @@ from pathlib import Path
 PROSE_PREFIX_RE = re.compile(r"^(注|说明|提示|备注|Note)\s*[:：]", re.I)
 
 
-def parse_path_subpaths(d):
-    """Parse SVG path `d` into subpaths of straight segments [(x1, y1, x2, y2), ...]."""
-    tokens = re.findall(r"[MLHVQCAZmlhvqcaz]|[-+]?\d*\.?\d+", d)
-    i = 0
-    cmd = None
-    cx = cy = sx = sy = 0.0
-    subpaths, cur = [], []
+if __package__:
+    from .svg_units import apply, inverse, length, numbers, visible_elements
+    from .svg_path import parse_path_subpaths
+else:
+    from svg_units import apply, inverse, length, numbers, visible_elements
+    from svg_path import parse_path_subpaths
 
-    def flush():
-        nonlocal cur
-        if cur:
-            subpaths.append(cur)
-            cur = []
 
-    while i < len(tokens):
-        t = tokens[i]
-        if re.match(r"[A-Za-z]", t):
-            cmd = t
-            i += 1
-            if cmd in ("Z", "z"):
-                if abs(cx - sx) > 1e-6 or abs(cy - sy) > 1e-6:
-                    cur.append((cx, cy, sx, sy))
-                cx, cy = sx, sy
-                flush()
-            continue
-        if cmd == "M":
-            flush()
-            cx, cy = float(tokens[i]), float(tokens[i + 1])
-            i += 2
-            sx, sy = cx, cy
-            cmd = "L"
-        elif cmd == "L":
-            nx, ny = float(tokens[i]), float(tokens[i + 1])
-            i += 2
-            if abs(nx - cx) > 1e-6 or abs(ny - cy) > 1e-6:
-                cur.append((cx, cy, nx, ny))
-            cx, cy = nx, ny
-        elif cmd == "H":
-            nx = float(tokens[i])
-            i += 1
-            if abs(nx - cx) > 1e-6:
-                cur.append((cx, cy, nx, cy))
-            cx = nx
-        elif cmd == "V":
-            ny = float(tokens[i])
-            i += 1
-            if abs(ny - cy) > 1e-6:
-                cur.append((cx, cy, cx, ny))
-            cy = ny
-        elif cmd == "A":
-            rx, ry = float(tokens[i]), float(tokens[i + 1])
-            nx, ny = float(tokens[i + 5]), float(tokens[i + 6])
-            i += 7
-            mx, my = (cx + nx) / 2.0 + rx * 0.5, (cy + ny) / 2.0
-            cur.append((cx, cy, mx, my))
-            cur.append((mx, my, nx, ny))
-            cx, cy = nx, ny
-        elif cmd == "Q":
-            x1, y1, x2, y2 = [float(tokens[i + k]) for k in range(4)]
-            i += 4
-            px, py = cx, cy
-            for k in range(1, 13):
-                u = k / 12.0
-                nx = (1 - u) ** 2 * cx + 2 * (1 - u) * u * x1 + u ** 2 * x2
-                ny = (1 - u) ** 2 * cy + 2 * (1 - u) * u * y1 + u ** 2 * y2
-                cur.append((px, py, nx, ny))
-                px, py = nx, ny
-            cx, cy = x2, y2
-        elif cmd == "C":
-            x1, y1, x2, y2, x3, y3 = [float(tokens[i + k]) for k in range(6)]
-            i += 6
-            px, py = cx, cy
-            for k in range(1, 13):
-                u = k / 12.0
-                nx = (1 - u) ** 3 * cx + 3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u ** 2 * x2 + u ** 3 * x3
-                ny = (1 - u) ** 3 * cy + 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u ** 2 * y2 + u ** 3 * y3
-                cur.append((px, py, nx, ny))
-                px, py = nx, ny
-            cx, cy = x3, y3
-        else:
-            i += 1
-    flush()
-    return subpaths
+def bounds(points):
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs)-min(xs), max(ys)-min(ys)
+
+
+def corners_of(m, x, y, w, h):
+    return [apply(m, u, v) for u, v in ((x,y), (x+w,y), (x+w,y+h), (x,y+h))]
+
+
+def rounded_corners(m, x, y, w, h, rx, ry):
+    """Approximate each quarter ellipse with enough points for the node tolerance."""
+    count = max(4, math.ceil(math.sqrt(max(rx, ry))))
+    points = []
+    for i, (cx, cy) in enumerate(((x+w-rx, y+h-ry), (x+rx, y+h-ry),
+                                  (x+rx, y+ry), (x+w-rx, y+ry))):
+        for j in range(count+1):
+            angle = (i+j/count)*math.pi/2
+            points.append(apply(m, cx+rx*math.cos(angle), cy+ry*math.sin(angle)))
+    return points
+
+
+def overlaps(a, b, pad):
+    """Separating axes of the two transformed text rectangles."""
+    for pts in (a, b):
+        for (x,y), (u,v) in zip(pts[:2], pts[1:3]):
+            dx, dy = x-u, y-v
+            pa, pb = ([dx*j-dy*i for i,j in shape] for shape in (a,b))
+            if min(max(pa), max(pb)) - max(min(pa), min(pb)) <= pad*math.hypot(dx,dy):
+                return False
+    return True
 
 
 def clip_seg_rect(x1, y1, x2, y2, rx, ry, rw, rh):
@@ -184,8 +139,12 @@ def est_text_bbox(el):
             w += sz * 0.42
         else:
             w += sz * (0.58 if "mono" in cls else 0.54)
+    w = float(el.get("data-advance", w))
     x0 = x - w / 2.0 if align == "middle" else (x - w if align == "end" else x)
-    return (x0, y - sz * 0.84, w, sz * 1.04, txt)
+    scripts = el.get("data-scripts", "")
+    up = .18 if "sup" in scripts else 0
+    down = .14 if "sub" in scripts else 0
+    return x0, y - sz*(.84+up), w, sz*(1.04+up+down), txt
 
 
 def rect_overlap(a, b, pad=0.0):
@@ -209,7 +168,7 @@ def in_polygon(x, y, pts):
 
 def crosses_polygon(x1, y1, x2, y2, pts):
     # Sample only candidate segments whose bounds already intersect the shape.
-    steps = max(1, math.ceil(math.hypot(x2 - x1, y2 - y1) / 2))
+    steps = max(2, math.ceil(math.hypot(x2 - x1, y2 - y1) / 2))
     for i in range(1, steps):
         x = x1 + (x2 - x1) * i / steps
         y = y1 + (y2 - y1) * i / steps
@@ -239,21 +198,58 @@ def _hex_luminance(hex_col):
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
+def prose_notes(labels, boxes, area):
+    """Suggest an editorial review. Exclude small fields, code and math from density."""
+    candidates = []
+    notes = []
+    for x, y, w, h, text, size, order, color in labels:
+        text = text.strip()
+        cjk = len(re.findall(r"[\u3400-\u9fff]", text))
+        words = len(re.findall(r"[A-Za-z]{2,}", text))
+        if PROSE_PREFIX_RE.search(text) or cjk > 24 or words >= 12:
+            notes.append(f"  [PROSE-WARN] Consider shortening '{text[:70]}'")
+        if cjk < 6 and words < 4:
+            continue
+        cx, cy = x+w/2, y+h/2
+        box = min((b for b in boxes if b[0] <= cx <= b[0]+b[2] and b[1] <= cy <= b[1]+b[3]),
+                  key=lambda b: b[2]*b[3], default=None)
+        if not box or box[3] >= 3*h:
+            candidates.append((x, y, w, h, text, box))
+    if sum(w*h for _, _, w, h, _, _ in candidates) > .28*area:
+        notes.append("  [TEXT-DENSITY] Dense prose-like labels. Review at placement size.")
+    runs = []
+    for x, y, w, h, text, box in sorted(candidates, key=lambda r: r[1]):
+        for run in runs:
+            u, v, width, height, _, prev_box = run[-1]
+            if (box == prev_box and .7*height < y-v < 2.15*height
+                    and min(abs(x-u), abs(x+w/2-u-width/2)) < .8*h):
+                break
+        else:
+            run = []
+            runs.append(run)
+        run.append((x, y, w, h, text, box))
+        if len(run) == 3:
+            notes.append(f"  [TEXT-PARAGRAPH] Review consecutive lines starting with '{run[0][4][:50]}'")
+    return notes
+
+
 def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
     tree = ET.parse(svg_path)
     root = tree.getroot()
-    vb_parts = [float(v) for v in root.attrib.get("viewBox", "").split()]
+    errors, warnings = [], []
+    vb_parts = numbers(root.get("viewBox", ""))
     if len(vb_parts) == 4:
         vx, vy, W, H = vb_parts
     else:
         vx, vy = 0.0, 0.0
-        W = float(root.attrib.get("width", 780))
-        H = float(root.attrib.get("height", 400))
+        W = length(root.get("width", 780))
+        H = length(root.get("height", 400))
+    if W <= 0 or H <= 0:
+        raise ValueError("SVG canvas must have positive dimensions")
     mm = float(root.attrib.get("data-print-mm", "150"))
 
     wires = []
     rect_boxes = []
-    activations = []
     rect_nodes = []
     circle_nodes = []
     texts = []
@@ -272,37 +268,69 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             mid = el.attrib.get("id", "")
             if not mid:
                 continue
-            ref_x = float(el.attrib.get("refX", 0))
-            mw = float(el.attrib.get("markerWidth", 7.0))
-            vb = [float(v) for v in el.attrib.get("viewBox", "0 0 10 10").split()]
+            try:
+                ref_x = length(el.get("refX", 0))
+                mw = length(el.get("markerWidth", 7.0))
+                vb = numbers(el.get("viewBox", "0 0 10 10"))
+            except ValueError:
+                warnings.append(f"  [SVG-LIMIT] Cannot measure marker {mid!r}")
+                continue
             vb_w = vb[2] if len(vb) == 4 else 10.0
+            if vb_w <= 0:
+                raise ValueError(f"Invalid marker viewBox for {mid!r}")
             is_rev = mid.endswith("-rev")
             markers[mid] = (ref_x, mw, vb_w, is_rev)
 
+    def check_canvas(label, bb):
+        x, y, w, h = bb
+        if x < vx-.1 or y < vy-.1 or x+w > vx+W+.1 or y+h > vy+H+.1:
+            errors.append(f"  [OUT-CANVAS] {label} ({x:g},{y:g},{w:g}x{h:g})")
+
     wire_idx = 0
-    for order, el in enumerate(root):
+    text_frames = {}
+    text_quads = {}
+    prose_candidates = []
+    for order, (el, m) in enumerate(visible_elements(root, warnings)):
         tag = el.tag.split("}")[-1]
         role = el.attrib.get("data-role", "")
+        if role == "canvas-bg":
+            continue
+        label = role or tag
+        if tag in ("line", "polyline"):
+            if tag == "line":
+                coords = [float(el.get(k, 0)) for k in ("x1","y1","x2","y2")]
+            else:
+                coords = numbers(el.get("points", ""))
+            el.set("d", "M" + " ".join(map(str, coords)))
+            tag = "path"
         if tag == "rect":
             x = float(el.attrib.get("x", 0))
             y = float(el.attrib.get("y", 0))
             w = float(el.attrib.get("width", 0))
             h = float(el.attrib.get("height", 0))
+            rx = min(float(el.get("rx", el.get("ry", 0))), w/2)
+            ry = min(float(el.get("ry", el.get("rx", 0))), h/2)
+            rounded = rx > 0 and ry > 0
+            pts = rounded_corners(m, x, y, w, h, rx, ry) if rounded else corners_of(m, x, y, w, h)
+            x, y, w, h = bounds(pts)
+            check_canvas(label, (x, y, w, h))
             if role == "pill":
                 if el.get("fill") != "none" and float(el.get("fill-opacity", 1)) >= 0.85:
                     pills[order + 1] = (x, y, x + w, y + h)
             elif role in ("box", "table_hdr", "activation"):
-                if role == "activation":
-                    activations.append((x, y, x + w, y + h))
-                rect_boxes.append((x, y, w, h, el.get("fill")))
-                rect_nodes.append((x, y, w, h, "rect", None))
+                if rounded or abs(m[1]) > 1e-9 or abs(m[2]) > 1e-9:
+                    polygons.append(pts)
+                    rect_nodes.append((x, y, w, h, "polygon", pts))
+                else:
+                    rect_boxes.append((x, y, w, h, el.get("fill")))
+                    rect_nodes.append((x, y, w, h, "activation" if role == "activation" else "rect", None))
         elif tag == "polygon":
-            pts = [tuple(map(float, p.split(","))) for p in el.attrib.get("points", "").strip().split()]
+            coords = numbers(el.get("points", ""))
+            pts = [apply(m, x, y) for x, y in zip(coords[::2], coords[1::2])]
             if not pts:
                 continue
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
-            bb = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+            bb = bounds(pts)
+            check_canvas(label, bb)
             if role == "clk":
                 clk_tris.append(bb)
             elif role == "arrow-head":
@@ -310,10 +338,25 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             elif role == "box":
                 polygons.append(pts)
                 rect_nodes.append((*bb, "polygon", pts))
-        elif tag == "circle":
+        elif tag in ("circle", "ellipse"):
             cx = float(el.attrib.get("cx", 0))
             cy = float(el.attrib.get("cy", 0))
             r = float(el.attrib.get("r", 0))
+            center = apply(m, cx, cy)
+            rx, ry = math.hypot(m[0], m[2]), math.hypot(m[1], m[3])
+            rw, rh = float(el.get("rx", r)), float(el.get("ry", r))
+            dx, dy = math.hypot(m[0]*rw, m[2]*rh), math.hypot(m[1]*rw, m[3]*rh)
+            check_canvas(label, (center[0]-dx, center[1]-dy, 2*dx, 2*dy))
+            if tag == "ellipse" and role != "node":
+                continue
+            if role == "node" and (tag == "ellipse" or abs(rx-ry) > 1e-6 or abs(m[0]*m[1]+m[2]*m[3]) > 1e-6):
+                angles = [i*math.pi/32 for i in range(64)]
+                pts = [apply(m, cx+rw*math.cos(a), cy+rh*math.sin(a)) for a in angles]
+                polygons.append(pts)
+                rect_nodes.append((*bounds(pts), "polygon", pts))
+                continue
+            cx, cy = center
+            r *= rx
             if role == "dot":
                 dots.append((cx, cy))
             elif role == "tap-dot":
@@ -321,37 +364,49 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             elif role == "node" or (role not in ("legend", "node_inner") and r >= 10):
                 circle_nodes.append((cx, cy, r))
         elif tag == "path":
+            if el.get("data-marker-points"):
+                coords = numbers(el.get("data-marker-points"))
+                check_canvas(f"{label} arrowhead", bounds(
+                    [apply(m, x, y) for x, y in zip(coords[::2], coords[1::2])]))
+            subpaths = [[(*apply(m,x,y), *apply(m,u,v)) for x,y,u,v in path]
+                        for path in parse_path_subpaths(el.get("d", ""))]
+            if subpaths:
+                check_canvas(label, bounds([p for path in subpaths for seg in path for p in (seg[:2], seg[2:])]))
             if role == "gate":
-                segs = [s for sp in parse_path_subpaths(el.attrib.get("d", "")) for s in sp]
-                if segs:
-                    xs = [s[0] for s in segs] + [s[2] for s in segs]
-                    ys = [s[1] for s in segs] + [s[3] for s in segs]
-                    rect_nodes.append((min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), "gate", None))
-            elif role.startswith("wire-") and role != "wire-grid":
-                subpaths = parse_path_subpaths(el.attrib.get("d", ""))
-                if subpaths:
-                    has_end = "marker-end" in el.attrib or "data-tip-end" in el.attrib
-                    has_start = "marker-start" in el.attrib or "data-tip-start" in el.attrib
-                    tip_end = tuple(map(float, el.attrib["data-tip-end"].split(","))) if "data-tip-end" in el.attrib else None
-                    tip_start = tuple(map(float, el.attrib["data-tip-start"].split(","))) if "data-tip-start" in el.attrib else None
-                    wire_order.append(order)
-                    wires.append((wire_idx, role, subpaths, has_end, has_start, tip_end, tip_start))
-                    if "marker-end" in el.attrib or "marker-start" in el.attrib:
-                        arrow_cap_checks.append((
-                            role,
-                            el.attrib.get("stroke-linecap", "butt"),
-                            float(el.attrib.get("stroke-width", 1.5)),
-                            el.attrib.get("marker-end", ""),
-                            el.attrib.get("marker-start", ""),
-                        ))
-                    wire_idx += 1
-        elif tag == "text":
-            bx, by, bw, bh, txt = est_text_bbox(el)
-            sz = float(el.attrib.get("font-size", 12))
+                for path in subpaths:
+                    pts = [seg[:2] for seg in path]
+                    rect_nodes.append((*bounds(pts), "gate", pts))
+            elif subpaths and role.startswith("wire-") and role != "wire-grid":
+                has_end = "marker-end" in el.attrib or "data-tip-end" in el.attrib
+                has_start = "marker-start" in el.attrib or "data-tip-start" in el.attrib
+                tip_end = apply(m, *numbers(el.get("data-tip-end"))) if "data-tip-end" in el.attrib else None
+                tip_start = apply(m, *numbers(el.get("data-tip-start"))) if "data-tip-start" in el.attrib else None
+                wire_order.append(order)
+                wires.append((wire_idx, role, subpaths, has_end, has_start, tip_end, tip_start))
+                if "marker-end" in el.attrib or "marker-start" in el.attrib:
+                    arrow_cap_checks.append((
+                        role,
+                        el.attrib.get("stroke-linecap", "butt"),
+                        float(el.attrib.get("stroke-width", 1.5)),
+                        el.attrib.get("marker-end", ""),
+                        el.attrib.get("marker-start", ""),
+                    ))
+                wire_idx += 1
+        elif tag == "text" or role == "formula":
+            if role == "formula":
+                bx, by, bw, bh = numbers(el.get("data-bbox", ""))
+                txt = el.get("data-latex", "formula")
+                sz = float(el.get("data-size", 12))
+            else:
+                bx, by, bw, bh, txt = est_text_bbox(el)
+                sz = float(el.attrib.get("font-size", 12))
+            text_frames[order] = (inverse(m), (bx+1.5, by+2, max(1,bw-3), max(1,bh-3.5)))
+            text_quads[order] = corners_of(m, bx, by, bw, bh)
+            bx, by, bw, bh = bounds(text_quads[order])
+            sz *= math.hypot(m[2], m[3])
             texts.append((bx, by, bw, bh, txt, sz, order, el.get("fill")))
-
-    errors = []
-    warnings = []
+            if check_prose and role != "formula" and not {"math", "mono"}.intersection(el.get("class", "").split()):
+                prose_candidates.append(texts[-1])
 
     flat_segs = []
     arrow_tips = []
@@ -430,7 +485,8 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
         for j in range(i + 1, len(texts)):
             if not texts[i][4].strip() or not texts[j][4].strip():
                 continue
-            if rect_overlap(texts[i][:4], texts[j][:4], pad=1.8):
+            if (rect_overlap(texts[i][:4], texts[j][:4], pad=1.8)
+                    and overlaps(text_quads[texts[i][6]], text_quads[texts[j][6]], 1.8)):
                 errors.append(f"  [TXT-TXT] '{texts[i][4]}' <-> '{texts[j][4]}'")
 
     # 2. Wire or arrowhead crossing Text (skip if covered by white pill)
@@ -449,8 +505,9 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
                 left, top, right, bottom = pills[order]
                 if left <= bx and top <= by and right >= bx + bw and bottom >= by + bh:
                     continue
-            for s in segs:
-                if seg_intersects_rect(s[0], s[1], s[2], s[3], bx + 1.5, by + 2.0, max(1, bw - 3), max(1, bh - 3.5)):
+            inv, local_bounds = text_frames[order]
+            for x1, y1, x2, y2 in segs:
+                if seg_intersects_rect(*apply(inv, x1, y1), *apply(inv, x2, y2), *local_bounds):
                     errors.append(f"  [WIRE-TXT] {role} hits '{txt}' @({bx:.0f},{by:.0f})")
                     break
 
@@ -463,13 +520,13 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             if rw <= 2 * pad or rh <= 2 * pad:
                 continue
             clen = clip_seg_rect(x1, y1, x2, y2, rx + pad, ry + pad, rw - 2 * pad, rh - 2 * pad)
-            if clen > 4.0:
+            if clen > 4.0 or (clen > 0 and clen >= math.hypot(x2-x1, y2-y1) - 1e-6):
                 if pts and not crosses_polygon(x1, y1, x2, y2, pts):
                     continue
                 errors.append(
                     f"  [WIRE-NODE] {role} ({x1:.0f},{y1:.0f})->({x2:.0f},{y2:.0f}) cuts {nk} ({rx:.0f},{ry:.0f},{rw:.0f}x{rh:.0f})"
                 )
-            elif nk == "rect":
+            elif nk in ("rect", "activation"):
                 if is_h and (abs(y1 - ry) < 2.0 or abs(y1 - (ry + rh)) < 2.0):
                     ov = min(max(x1, x2), rx + rw) - max(min(x1, x2), rx)
                     if ov > 8.0:
@@ -523,10 +580,19 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
                 )
 
     for tx, ty, tw_i, trole in arrow_tips:
-        # A retracted shaft can stop outside the bar while its arrow tip still enters it.
-        if any(left + 0.5 < tx < right - 0.5 and top + 0.5 < ty < bottom - 0.5
-               for left, top, right, bottom in activations):
-            errors.append(f"  [WIRE-NODE] {trole} tip inside activation bar @({tx:g},{ty:g})")
+        check_canvas(f"{trole} tip", (tx, ty, 0, 0))
+        # The retracted shaft may stop outside a node even when its tip enters it.
+        for x, y, w, h, kind, pts in rect_nodes:
+            tol = .5 if kind == "activation" else 1.
+            if not (x+tol < tx < x+w-tol and y+tol < ty < y+h-tol):
+                continue
+            if pts and (not in_polygon(tx, ty, pts) or any(
+                    pt_to_seg_dist_and_t(tx, ty, *a, *pts[i-1])[0] <= tol for i,a in enumerate(pts))):
+                continue
+            errors.append(f"  [WIRE-NODE] {trole} tip inside {kind} @({tx:g},{ty:g})")
+            break
+        if any(math.hypot(tx-cx, ty-cy) < r-1 for cx,cy,r in circle_nodes):
+            errors.append(f"  [WIRE-NODE] {trole} tip inside circle @({tx:g},{ty:g})")
         for w_i, sp_i, s_i, role, x1, y1, x2, y2 in flat_segs:
             if w_i == tw_i:
                 continue
@@ -630,8 +696,8 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             ink, bg = _hex_luminance(color), _hex_luminance(b[4])
             if order not in pills and ink is not None and bg is not None and abs(ink - bg) < 0.20:
                 warnings.append(f"  [LOW-CONTRAST] '{s}' has similar text and box colors ({color}, {b[4]})")
-        dx, dy = max(0, bw / 2 - 2), max(0, bh / 2 - 2)
-        corners = [(tcx + x, tcy + y) for x in (-dx, dx) for y in (-dy, dy)]
+        corners = [(x + max(-2, min(2, tcx-x)), y + max(-2, min(2, tcy-y)))
+                   for x, y in text_quads[order]]
         for cx, cy, r in circle_nodes:
             if math.hypot(tcx - cx, tcy - cy) < r and any(
                 math.hypot(x - cx, y - cy) > r + 1 for x, y in corners
@@ -645,11 +711,8 @@ def audit_svg(svg_path, min_print_pt=6.5, check_prose=True):
             min_pt_seen = pt
         if pt < min_print_pt:
             errors.append(f"  [PRINT-FONT] {sz}px @ W={W:.0f} ({mm:.0f}mm) => {pt:.2f}pt < {min_print_pt}pt in '{s}'")
-        if check_prose:
-            cjk = sum(1 for ch in s if ord(ch) > 127)
-            if PROSE_PREFIX_RE.search(s) or cjk > 24 or len(s) > 64:
-                warnings.append(f"  [PROSE-WARN] verbose text (prefer report body): '{s}'")
-
+    if check_prose:
+        warnings.extend(prose_notes(prose_candidates, rect_boxes, W*H))
     return errors, warnings, min_pt_seen, mm
 
 
@@ -657,14 +720,18 @@ def audit_many(paths, min_print_pt=6.5, strict=False):
     total_err = 0
     for p in paths:
         errs, warns, min_pt, mm = audit_svg(p, min_print_pt=min_print_pt)
+        notes = [w for w in warns if w.lstrip().startswith(("[PROSE-WARN]", "[TEXT-"))]
+        warns = [w for w in warns if w not in notes]
         n_fail = len(errs) + (len(warns) if strict else 0)
         total_err += n_fail
         tag = "PASS" if n_fail == 0 else f"FAIL ({n_fail})"
         minimum = f"{min_pt:.2f} pt" if min_pt != 999.0 else "n/a"
-        print(f"[{tag}] {Path(p).name}  (min@{mm:.0f}mm = {minimum}, errs={len(errs)}, warns={len(warns)})")
+        print(f"[{tag}] {Path(p).name}  (min@{mm:.0f}mm = {minimum}, errs={len(errs)}, warns={len(warns)}, notes={len(notes)})")
         for line in errs[:25]:
             print(line)
         for line in warns[:10]:
+            print(line)
+        for line in notes[:5]:
             print(line)
     return total_err
 
@@ -673,9 +740,12 @@ def main():
     ap = argparse.ArgumentParser(description="Audit textbook SVG diagrams for geometry and legibility.")
     ap.add_argument("files", nargs="+", help="One or more .svg file paths")
     ap.add_argument("--min-pt", type=float, default=6.5, help="Minimum label size in pt at placement width (default: 6.5)")
-    ap.add_argument("--strict", action="store_true", help="Treat advisory warnings as errors")
+    ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding editorial notes")
     args = ap.parse_args()
-    total = audit_many([Path(f) for f in args.files], min_print_pt=args.min_pt, strict=args.strict)
+    try:
+        total = audit_many([Path(f) for f in args.files], min_print_pt=args.min_pt, strict=args.strict)
+    except (OSError, ET.ParseError, ValueError) as exc:
+        sys.exit(f"[FAIL] {exc}")
     sys.exit(0 if total == 0 else 1)
 
 

@@ -10,11 +10,22 @@ Zero third-party dependencies (Python stdlib only). Emits semantic `data-role` a
 compatible with `audit_svg.py` and real-font verification in `render_svg.py`.
 """
 
+from contextlib import contextmanager
+from functools import lru_cache
 from html import escape
 import math
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+
+if __package__:
+    from . import svg_latex
+    from .svg_layout import anchors, distribute, route_ortho
+    from .svg_path import commands, trim
+else:
+    import svg_latex
+    from svg_layout import anchors, distribute, route_ortho
+    from svg_path import commands, trim
 
 # ==============================================================================
 # Palette Tokens
@@ -107,202 +118,84 @@ MARKER_SPECS = {
 }
 
 
-def _lerp(p, q, t):
-    return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
-
-
-def _eval_quad(p0, p1, p2, t):
-    u = 1.0 - t
-    return (
-        u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
-        u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
-    )
-
-
-def _eval_cubic(p0, p1, p2, p3, t):
-    u = 1.0 - t
-    return (
-        u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0],
-        u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1],
-    )
-
-
-def _split_quad_prefix(p0, p1, p2, pull):
-    """Trim quadratic Bezier from its end by Euclidean distance `pull` via de Casteljau."""
-    lo, hi = 0.05, 1.0
-    for _ in range(18):
-        mid = 0.5 * (lo + hi)
-        pt = _eval_quad(p0, p1, p2, mid)
-        if math.hypot(pt[0] - p2[0], pt[1] - p2[1]) > pull:
-            lo = mid
-        else:
-            hi = mid
-    t = 0.5 * (lo + hi)
-    return _lerp(p0, p1, t), _eval_quad(p0, p1, p2, t)
-
-
-def _split_cubic_prefix(p0, p1, p2, p3, pull):
-    """Trim cubic Bezier from its end by Euclidean distance `pull` via de Casteljau."""
-    lo, hi = 0.5, 1.0
-    for _ in range(18):
-        mid = 0.5 * (lo + hi)
-        pt = _eval_cubic(p0, p1, p2, p3, mid)
-        if math.hypot(pt[0] - p3[0], pt[1] - p3[1]) > pull:
-            lo = mid
-        else:
-            hi = mid
-    t = 0.5 * (lo + hi)
-    q0 = _lerp(p0, p1, t)
-    m = _lerp(p1, p2, t)
-    q1 = _lerp(q0, m, t)
-    q2 = _eval_cubic(p0, p1, p2, p3, t)
-    return q0, q1, q2
-
-
-def _retract_path(d, pull_start=0.0, pull_end=0.0):
-    """Retract start/end of an SVG path (M/L/H/V/Q/C) so base-anchored arrowheads land exactly on tip.
-
-    Returns (new_d, orig_start, orig_end, start_stub_poly, end_stub_poly).
-    If a straight end segment is shorter than `pull`, returns an explicit tip polygon spec
-    (tip_x, tip_y, ux, uy) instead of flipping or overshooting the marker.
-    """
-    if pull_start <= 0.0 and pull_end <= 0.0:
+def _retract_path(d, pull_start=0.0, pull_end=0.0, *, marker_points=None):
+    """Trim open wires. A curved shaft uses an explicit triangle along its last chord."""
+    if pull_start <= 0 and pull_end <= 0:
         return d, None, None, None, None
-
-    tokens = re.findall(r"[MLHVQCZmlhvqcz]|[-+]?\d*\.?\d+", d)
-    if any(t in "mlhvqc" for t in tokens):
-        return d, None, None, None, None
-
-    cmds = []  # list of [op, pts_list] where pts_list holds (x, y) tuples
-    i = 0
-    op = None
-    cx = cy = 0.0
-    while i < len(tokens):
-        t = tokens[i]
-        if t.isalpha():
-            op = t
-            i += 1
-            if op in ("Z", "z"):
-                cmds.append(["Z", []])
+    cmds = commands(d)
+    if not cmds or any(op == "Z" for op, _ in cmds):
+        raise ValueError("Arrowed wires need an open path")
+    # Ignore zero-length end lines without collapsing loops or moving the tip.
+    clean = []
+    for op, pts in cmds:
+        if op == "L" and pts[0] == clean[-1][1][-1]:
             continue
-        if op == "M":
-            cx, cy = float(tokens[i]), float(tokens[i + 1])
-            i += 2
-            cmds.append(["M", [(cx, cy)]])
+        clean.append((op, pts))
+    cmds = clean
+    if len(cmds) < 2 or cmds[1][0] == "M" or cmds[-1][0] == "M":
+        raise ValueError("Arrowed wire needs a nonempty first and last segment")
+    start, end = cmds[0][1][0], cmds[-1][1][-1]
+
+    def retract(at_start, pull):
+        if pull <= 0:
+            return None
+        tip = start if at_start else end
+        idx = 1 if at_start else len(cmds)-1
+        op, pts = cmds[idx]
+        curve = op in ("Q", "C")
+        while True:
+            points = [cmds[idx-1][1][-1]] + pts
+            if at_start:
+                points.reverse()
+            if curve:
+                # Arc expansion may make a span shorter than the arrow.
+                cut = trim(points, pull, tip)
+                if cut and math.dist(cut[0], cut[-1]) > 1e-5:
+                    break
+                adjacent = idx + (1 if at_start else -1)
+                if 0 < adjacent < len(cmds) and cmds[adjacent][0] in ("Q", "C"):
+                    if at_start:
+                        cmds[0][1][0] = pts[-1]
+                    cmds.pop(idx)
+                    idx = 1 if at_start else adjacent
+                    op, pts = cmds[idx]
+                    continue
+            else:
+                length = math.dist(*points)
+                if length > pull + .5:
+                    cut = [points[0], tuple(b + (a-b)*pull/length for a,b in zip(*points))]
+                    break
+            cut = [points[0], points[0]]
             op = "L"
-        elif op == "L":
-            cx, cy = float(tokens[i]), float(tokens[i + 1])
-            i += 2
-            cmds.append(["L", [(cx, cy)]])
-        elif op == "H":
-            cx = float(tokens[i])
-            i += 1
-            cmds.append(["L", [(cx, cy)]])
-        elif op == "V":
-            cy = float(tokens[i])
-            i += 1
-            cmds.append(["L", [(cx, cy)]])
-        elif op == "Q":
-            c1 = (float(tokens[i]), float(tokens[i + 1]))
-            p2 = (float(tokens[i + 2]), float(tokens[i + 3]))
-            i += 4
-            cx, cy = p2
-            cmds.append(["Q", [c1, p2]])
-        elif op == "C":
-            c1 = (float(tokens[i]), float(tokens[i + 1]))
-            c2 = (float(tokens[i + 2]), float(tokens[i + 3]))
-            p3 = (float(tokens[i + 4]), float(tokens[i + 5]))
-            i += 6
-            cx, cy = p3
-            cmds.append(["C", [c1, c2, p3]])
-        else:
-            return d, None, None, None, None
+            break
 
-    draw_indices = [idx for idx, (c_op, _) in enumerate(cmds) if c_op in ("L", "Q", "C")]
-    if not draw_indices:
-        return d, None, None, None, None
+        base = cut[-1]
+        if at_start:
+            cut.reverse()
+            cmds[0][1][0] = cut[0]
+        cmds[idx] = (op, cut[1:])
+        if not curve and length > pull + .5:
+            # SVG getBBox() ignores markers. Record the kit triangle for fitting and auditing.
+            if marker_points is not None:
+                size = pull * 10 / (10 - MARKER_REF_X)
+                dx, dy = ((b-t)*size/pull for b,t in zip(base, tip))
+                marker_points.extend([tip, (tip[0]+dx-.35*dy, tip[1]+dy+.35*dx),
+                                      (tip[0]+dx+.35*dy, tip[1]+dy-.35*dx)])
+            return None
+        distance = math.dist(tip, base)
+        if distance < 1e-6:
+            raise ValueError("No room for an arrowhead on this path")
+        role = "curve-tip" if curve and op != "L" else "arrow-head"
+        return (*tip, (tip[0]-base[0])/distance, (tip[1]-base[1])/distance, role)
 
-    def prev_pt(idx):
-        for k in range(idx - 1, -1, -1):
-            if cmds[k][1]:
-                return cmds[k][1][-1]
-        return (0.0, 0.0)
-
-    first_i, last_i = draw_indices[0], draw_indices[-1]
-    orig_start = prev_pt(first_i)
-    orig_end = cmds[last_i][1][-1]
-    start_poly = None
-    end_poly = None
-
-    # Retract end
-    if pull_end > 0.0:
-        p0 = prev_pt(last_i)
-        c_op, pts = cmds[last_i]
-        if c_op == "L":
-            p1 = pts[0]
-            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-            seg_l = math.hypot(dx, dy)
-            if seg_l > pull_end + 0.5:
-                ux, uy = dx / seg_l, dy / seg_l
-                cmds[last_i][1] = [(p1[0] - ux * pull_end, p1[1] - uy * pull_end)]
-            elif seg_l > 1e-4:
-                ux, uy = dx / seg_l, dy / seg_l
-                end_poly = (p1[0], p1[1], ux, uy)
-                trim = min(seg_l, pull_end)
-                cmds[last_i][1] = [(p1[0] - ux * trim, p1[1] - uy * trim)]
-        elif c_op == "Q":
-            c1, p2 = pts
-            nc1, np2 = _split_quad_prefix(p0, c1, p2, pull_end)
-            cmds[last_i][1] = [nc1, np2]
-        elif c_op == "C":
-            c1, c2, p3 = pts
-            nc1, nc2, np3 = _split_cubic_prefix(p0, c1, c2, p3, pull_end)
-            cmds[last_i][1] = [nc1, nc2, np3]
-
-    # Retract start
-    if pull_start > 0.0:
-        p0 = prev_pt(first_i)
-        c_op, pts = cmds[first_i]
-        if c_op == "L":
-            p1 = pts[0]
-            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-            seg_l = math.hypot(dx, dy)
-            if seg_l > pull_start + 0.5:
-                ux, uy = dx / seg_l, dy / seg_l
-                cmds[first_i - 1][1] = [(p0[0] + ux * pull_start, p0[1] + uy * pull_start)]
-            elif seg_l > 1e-4:
-                ux, uy = dx / seg_l, dy / seg_l
-                start_poly = (p0[0], p0[1], -ux, -uy)
-                trim = min(seg_l, pull_start)
-                cmds[first_i - 1][1] = [(p0[0] + ux * trim, p0[1] + uy * trim)]
-        elif c_op == "Q":
-            c1, p2 = pts
-            nc1, np0 = _split_quad_prefix(p2, c1, p0, pull_start)
-            cmds[first_i - 1][1] = [np0]
-            cmds[first_i][1] = [nc1, p2]
-        elif c_op == "C":
-            c1, c2, p3 = pts
-            nc2, nc1, np0 = _split_cubic_prefix(p3, c2, c1, p0, pull_start)
-            cmds[first_i - 1][1] = [np0]
-            cmds[first_i][1] = [nc1, nc2, p3]
-
-    out = []
-    for c_op, pts in cmds:
-        if c_op == "Z":
-            out.append("Z")
-        elif c_op in ("M", "L"):
-            out.append(f"{c_op}{pts[0][0]:.2f} {pts[0][1]:.2f}")
-        elif c_op == "Q":
-            out.append(f"Q{pts[0][0]:.2f} {pts[0][1]:.2f} {pts[1][0]:.2f} {pts[1][1]:.2f}")
-        elif c_op == "C":
-            out.append(
-                f"C{pts[0][0]:.2f} {pts[0][1]:.2f}, {pts[1][0]:.2f} {pts[1][1]:.2f}, {pts[2][0]:.2f} {pts[2][1]:.2f}"
-            )
-    return " ".join(out), orig_start, orig_end, start_poly, end_poly
+    end_poly = retract(False, pull_end)
+    start_poly = retract(True, pull_start)
+    drawn = " ".join(op + " ".join(f"{x:.2f} {y:.2f}" for x, y in pts) for op, pts in cmds)
+    return drawn, start, end, start_poly, end_poly
 
 
-def _arrow_polygon_svg(tip_x, tip_y, ux, uy, sz, col):
-    """Explicit razor-sharp triangle polygon when a final stub is too short for marker retract."""
+def _arrow_polygon_svg(tip_x, tip_y, ux, uy, role, sz, col):
+    """Explicit razor-sharp triangle polygon for a curved or cramped approach."""
     nx, ny = -uy, ux
     bx, by = tip_x - ux * sz, tip_y - uy * sz
     hw = sz * 0.35
@@ -310,8 +203,20 @@ def _arrow_polygon_svg(tip_x, tip_y, ux, uy, sz, col):
     p2 = (bx - nx * hw, by - ny * hw)
     return (
         f'<polygon points="{p1[0]:.2f},{p1[1]:.2f} {tip_x:.2f},{tip_y:.2f} {p2[0]:.2f},{p2[1]:.2f}" '
-        f'fill="{col}" stroke="none" data-role="arrow-head"/>'
+        f'fill="{col}" stroke="none" data-role="{role}"/>'
     )
+
+
+def _checked_rows(rows, ncols, nrows=None):
+    rows = [tuple(row) for row in rows]
+    if not ncols:
+        raise ValueError("At least one column is required")
+    if nrows is not None and len(rows) != nrows:
+        raise ValueError(f"Expected {nrows} rows, received {len(rows)}")
+    for i, row in enumerate(rows, 1):
+        if len(row) != ncols:
+            raise ValueError(f"Row {i} has {len(row)} cells, expected {ncols}")
+    return rows
 
 
 def est_text_width(s, size, mono=False):
@@ -382,6 +287,7 @@ class SvgDoc:
         self._module_weight = 600 if thesis else 700
         self._activations = []
         self._messages = []
+        self._measure = None
         self.defs = []
         self.bg = []
         self.grid = []
@@ -511,20 +417,85 @@ class SvgDoc:
         floor_px = 6.55 * self.w / col_pt
         return round(max(size, floor_px), 2)
 
+    @contextmanager
+    def font_metrics(self):
+        """Use actual local browser font advances while laying out this document."""
+        if self._measure is not None:
+            yield self
+            return
+        if __package__:
+            from .render_svg import browser_session
+        else:
+            from render_svg import browser_session
+        with browser_session() as browser:
+            page = browser.new_page()
+            page.set_content('<svg><text x="0" y="0"></text></svg>')
+
+            @lru_cache(maxsize=1024)
+            def measure(text, size, weight, mono, italic):
+                font = self.FONT_PROFILES[self.font_profile][int(mono)]
+                if italic:
+                    font = '"Times New Roman", Georgia, Cambria, serif'
+                return page.evaluate("""async ([s, size, weight, font, italic]) => {
+                    const t = document.querySelector("text");
+                    t.textContent = s;
+                    Object.assign(t.style, {fontFamily:font, fontSize:size+"px",
+                        fontWeight:weight, fontStyle:italic ? "italic" : "normal"});
+                    await document.fonts.ready;
+                    const b = t.getBBox();
+                    return [t.getComputedTextLength(), -b.y, b.y+b.height];
+                }""", [text, size, weight, font, italic])
+
+            self._measure = measure
+            try:
+                yield self
+            finally:
+                self._measure = None
+
+    def measure_text(self, s, size=13, weight=400, mono=False, math=False, auto_scale=True):
+        """Return advance, ascent and descent in drawing units, estimated by default."""
+        size = self._calib_size(size, auto_scale)
+        if self._measure:
+            return tuple(self._measure(str(s), size, weight, mono, math))
+        return est_text_width(s, size, mono), .84*size, .2*size
+
+    def measure_latex(self, source, size=16, *, display=True, engine="latex", preamble="", auto_scale=True):
+        """Measure ink width, ascent and descent using the same cached outlines as latex()."""
+        size = self._calib_size(size, auto_scale)
+        w, h, ascent, _ = svg_latex.formula(source, size, engine, preamble, display)
+        return w, ascent, h-ascent
+
+    def latex(self, x, y, source, size=16, color=TEXT, align="start", *,
+              valign="baseline", display=True, engine="latex", preamble="", auto_scale=True, layer=None):
+        """Typeset trusted local math and retain source on the self-contained SVG group."""
+        size = self._calib_size(size, auto_scale)
+        svg, box = svg_latex.place(x, y, source, size, color, align, valign, engine, preamble, display)
+        (self.texts if layer is None else layer).append(svg)
+        return box
+
     def txt(
         self, x, y, s, size=13, weight=400, color=TEXT, align="start",
         mono=False, math=False, cls="", layer=None,
-        pill=False, pill_fill=PAPER, pill_opacity=0.94, auto_scale=True,
+        pill=False, pill_fill=PAPER, pill_opacity=0.94, auto_scale=True, *, _metrics=None,
     ):
         sz = self._calib_size(size, auto_scale=auto_scale)
         tgt = self.texts if layer is None else layer
         c = cls or ("mono" if mono else ("math" if math else ""))
         ca = f' class="{c}"' if c else ""
+        if _metrics is not None:
+            w_est, ascent, descent, measured = _metrics
+        else:
+            measured = self._measure is not None
+            if pill or measured:
+                w_est, ascent, descent = self.measure_text(s, sz, weight, mono, math, False)
+        if measured:
+            ca += f' data-advance="{w_est:.3f}"'
         if pill:
-            w_est = est_text_width(s, sz, mono=mono)
+            top = max(ascent + 1, sz * .88) if measured else sz * .88
+            bottom = max(descent + 1, sz * .32) if measured else sz * .32
             px = x - w_est / 2 - 4 if align == "middle" else (x - w_est - 4 if align == "end" else x - 4)
             tgt.append(
-                f'<rect x="{px:.1f}" y="{y - sz * 0.88:.1f}" width="{w_est + 8:.1f}" height="{sz * 1.20:.1f}" '
+                f'<rect x="{px:.1f}" y="{y - top:.1f}" width="{w_est + 8:.1f}" height="{top + bottom:.1f}" '
                 f'fill="{pill_fill}" fill-opacity="{pill_opacity}" stroke="none" data-role="pill"/>'
             )
         tgt.append(
@@ -533,11 +504,13 @@ class SvgDoc:
         )
 
     def rich_txt(self, x, y, spans, size=12, align="start", mono=True, layer=None, auto_scale=True):
-        """Render multi-styled inline spans: list of (text, color, bold, underline)."""
+        """Render multi-styled inline spans: list of (text, color, bold, underline, optional sub/sup)."""
         sz = self._calib_size(size, auto_scale=auto_scale)
         tgt = self.texts if layer is None else layer
         ca = ' class="mono"' if mono else ""
         parts = []
+        scripts = set()
+        advance = 0
         for item in spans:
             t = item[0]
             col = item[1] if len(item) > 1 else TEXT
@@ -545,7 +518,21 @@ class SvgDoc:
             ul = item[3] if len(item) > 3 else False
             fw = f' font-weight="{700 if bold else self._body_weight}"'
             td = ' text-decoration="underline"' if ul else ""
-            parts.append(f'<tspan fill="{col}"{fw}{td}>{escape(str(t))}</tspan>')
+            shift = item[4] if len(item) > 4 else None
+            if shift not in (None, "sub", "sup"):
+                raise ValueError("Use sub or sup for a script span")
+            attr = ""
+            if shift:
+                scripts.add(shift)
+                amount = "-25%" if shift == "sub" else "50%"
+                attr = f' font-size="72%" baseline-shift="{amount}"'
+            advance += self.measure_text(t, sz*(.72 if shift else 1), 700 if bold else self._body_weight,
+                                         mono, auto_scale=False)[0]
+            parts.append(f'<tspan fill="{col}"{fw}{td}{attr}>{escape(str(t))}</tspan>')
+        if scripts or self._measure:
+            ca += f' data-advance="{advance:.3f}"'
+        if scripts:
+            ca += f' data-scripts="{" ".join(sorted(scripts))}"'
         tgt.append(
             f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{align}" font-size="{sz}"{ca}>{"".join(parts)}</text>'
         )
@@ -566,11 +553,16 @@ class SvgDoc:
         pull_end = sz_end * ext_ratio
         pull_start = sz_start * ext_ratio
 
-        drawn_d, orig_s, orig_e, s_poly, e_poly = _retract_path(d, pull_start=pull_start, pull_end=pull_end)
+        marker_points = []
+        drawn_d, orig_s, orig_e, s_poly, e_poly = _retract_path(
+            d, pull_start=pull_start, pull_end=pull_end, marker_points=marker_points)
 
         me = f' marker-end="url(#{mk})"' if (arrow and mk and e_poly is None) else ""
         ms = f' marker-start="url(#{mk_rev})"' if (arrow_start and mk_rev and s_poly is None) else ""
         tip_attrs = ""
+        if marker_points:
+            coords = " ".join(f"{x:.2f},{y:.2f}" for x, y in marker_points)
+            tip_attrs += f' data-marker-points="{coords}"'
         if arrow and orig_e is not None:
             tip_attrs += f' data-tip-end="{orig_e[0]:.2f},{orig_e[1]:.2f}"'
         if arrow_start and orig_s is not None:
@@ -581,9 +573,9 @@ class SvgDoc:
             f'stroke-linecap="butt" stroke-linejoin="round"{da}{ms}{me} data-role="{rl}"{tip_attrs}/>'
         )
         if e_poly is not None:
-            tgt.append(_arrow_polygon_svg(e_poly[0], e_poly[1], e_poly[2], e_poly[3], sz_end, col))
+            tgt.append(_arrow_polygon_svg(*e_poly, sz_end, col))
         if s_poly is not None:
-            tgt.append(_arrow_polygon_svg(s_poly[0], s_poly[1], s_poly[2], s_poly[3], sz_start, col))
+            tgt.append(_arrow_polygon_svg(*s_poly, sz_start, col))
 
     def ortho_wire(self, pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False):
         """Draw an orthogonal/polyline wire through a sequence of (x, y) waypoints."""
@@ -705,7 +697,7 @@ class SvgDoc:
 
     def block(
         self, x, y, w, h, title, sub=None, lines=None, kind="hw",
-        rx=0, clk=False, title_size=13, sub_size=12, line_size=12, *, outline=None,
+        rx=0, clk=False, title_size=13, sub_size=12, line_size=12, *, outline=None, ports=None,
     ):
         """Draw a styled block. Optional outline vertices use local unit-square coordinates."""
         styles = {
@@ -722,6 +714,24 @@ class SvgDoc:
             "bw_inv": (BW_INK,      BW_INK, 1.55, None,  PAPER),
         }
         fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
+        title_size, sub_size, line_size = map(self._calib_size, (title_size, sub_size, line_size))
+        if w is None:
+            widths = [self.measure_text(title, title_size, self._module_weight)[0]]
+            if sub:
+                widths.append(self.measure_text(sub, sub_size, self._label_weight, True)[0])
+            for item in lines or ():
+                text = item[0] if isinstance(item, tuple) else item
+                mono = isinstance(item, tuple) and len(item) > 2 and item[2]
+                widths.append(self.measure_text(text, line_size,
+                              self._label_weight if mono else self._body_weight, mono)[0])
+            w = math.ceil(max(widths) + 24)
+        line_step = line_size + 5.5
+        content_h = title_size + (sub_size + 5.5 if sub else 0)
+        if lines:
+            content_h += 8 + len(lines) * line_step
+        if h is None:
+            h = max(44 if sub else 36, math.ceil(content_h + 12)) + (10 if clk else 0)
+        points = None
         if outline is None:
             self.rect(self.nodes, x, y, w, h, fill=fill, stroke=stroke, sw=sw, rx=rx, dash=dash, role="box")
         else:
@@ -739,8 +749,6 @@ class SvgDoc:
         if not sub and not lines:
             self.txt(cx, y + usable_h / 2.0 + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle")
         else:
-            line_step = line_size + 5.5
-            content_h = title_size + (sub_size + 5.5 if sub else 0) + (8 + n_lines * line_step if n_lines else 0)
             # Center a title/subtitle pair even in compact headers. A fixed first
             # baseline of 18 px pushes descenders into the border at height 36.
             baseline = (usable_h - content_h) / 2.0 + title_size * 0.84
@@ -765,6 +773,7 @@ class SvgDoc:
                     cur_y += line_step
         if clk:
             self.clk_tick(cx, y + h, size=5.5)
+        return anchors(x, y, w, h, points, ports, rx)
 
     def table_block(
         self, x, y, cols, rows, hdr_h=28, row_h=30,
@@ -778,7 +787,22 @@ class SvgDoc:
         highlight_rows: dict {row_idx: (bg_fill, text_color)}. Selected rows use bold text.
         Returns dict with total bbox and per-row center Ys.
         """
+        cols = list(cols)
+        rows = _checked_rows(rows, len(cols))
         highlight_rows = highlight_rows or {}
+        if any(i not in range(len(rows)) for i in highlight_rows):
+            raise ValueError("Selected row index is outside the table")
+        for i, (width, header) in enumerate(cols):
+            if width is None:
+                widths = [self.measure_text(header, hdr_size, 700, mono)[0]]
+                widths.extend(self.measure_text(row[i], cell_size,
+                              700 if j in highlight_rows else self._body_weight, mono)[0]
+                              for j, row in enumerate(rows))
+                cols[i] = (math.ceil(max(widths) + 18), header)
+        if hdr_h is None:
+            hdr_h = math.ceil(self._calib_size(hdr_size)*1.25 + 12)
+        if row_h is None:
+            row_h = math.ceil(self._calib_size(cell_size)*1.25 + 12)
         cx = x
         col_xs = []
         for cw, nm in cols:
@@ -809,6 +833,7 @@ class SvgDoc:
     ):
         """Crisp textbook matrix (distance / adjacency / DP matrix) with outer row/col indices."""
         n_rows, n_cols = len(row_labels), len(col_labels)
+        values = _checked_rows(values, n_cols, n_rows)
         for j, cl in enumerate(col_labels):
             self.txt(x + (j + 0.5) * cell_size, y - 9, cl, size=label_size, weight=self._body_weight, color=label_color, align="middle")
         for i, rl in enumerate(row_labels):
@@ -933,6 +958,7 @@ class SvgDoc:
         fill, stroke, tcol = styles.get(style, styles["white"])
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=sw, role="node")
         self.txt(cx, cy + size * 0.35, label, size=size, weight=700 if (bold or style == "filled") else self._body_weight, color=tcol, align="middle", mono=mono)
+        return anchors(cx-r, cy-r, 2*r, 2*r)
 
     def fsm_node(self, cx, cy, r, code, label=None, style="white", double=False, code_size=14.5, label_size=12):
         styles = {
@@ -953,6 +979,7 @@ class SvgDoc:
             self.txt(cx, cy + 16, label, size=label_size, weight=self._label_weight, color=TEXT, align="middle")
         else:
             self.txt(cx, cy + code_size * 0.35, code, size=code_size, weight=700, color=ccol, align="middle", mono=True)
+        return anchors(cx-r, cy-r, 2*r, 2*r)
 
     # ==========================================================================
     # Space-Time / Execution Timeline Primitives
@@ -999,8 +1026,11 @@ class SvgDoc:
         self.rect(self.nodes, x, y, w, h, fill=SURFACE_ALT, stroke=INK, sw=1.7, role="box")
         self.rect(self.nodes, x, y, w, 26, fill=INK, stroke=INK, sw=1.0, role="table_hdr")
         self.txt(x + w / 2.0, y + 17.5, name, size=hdr_size, weight=700, color=PAPER, align="middle", mono=True)
+        result = anchors(x, y, w, h)
         if fields:
             for idx, (fy, lbl) in enumerate(fields):
+                result[f"in{idx+1}"] = (x, fy)
+                result[f"out{idx+1}"] = (x+w, fy)
                 lines = (lbl,) if isinstance(lbl, str) else lbl
                 top_b = fy - (len(lines) - 1) * (field_size * 0.56)
                 if idx > 0:
@@ -1009,22 +1039,27 @@ class SvgDoc:
                     if line_s:
                         self.txt(x + w / 2.0, top_b + li * (field_size + 2.5), line_s, size=field_size, weight=self._label_weight, color=TEXT, align="middle", mono=True)
         self.clk_tick(x + w / 2.0, y + h, size=5.5)
+        return result
 
     def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5):
-        ins = min(10, h * 0.16)
+        ins = min(10, h * 0.16) if orient in ("right", "left") else min(10, w * 0.15)
         if orient == "right":
-            pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+ins:.1f} {x+w:.1f},{y+h-ins:.1f} {x:.1f},{y+h:.1f}"
+            pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
         elif orient == "left":
-            pts = f"{x:.1f},{y+ins:.1f} {x+w:.1f},{y:.1f} {x+w:.1f},{y+h:.1f} {x:.1f},{y+h-ins:.1f}"
+            pts = [(x,y+ins), (x+w,y), (x+w,y+h), (x,y+h-ins)]
         elif orient == "down":
-            ins = min(10, w * 0.15)
-            pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y:.1f} {x+w-ins:.1f},{y+h:.1f} {x+ins:.1f},{y+h:.1f}"
+            pts = [(x,y), (x+w,y), (x+w-ins,y+h), (x+ins,y+h)]
+        elif orient == "up":
+            pts = [(x+ins,y), (x+w-ins,y), (x+w,y+h), (x,y+h)]
         else:
-            ins = min(10, w * 0.15)
-            pts = f"{x+ins:.1f},{y:.1f} {x+w-ins:.1f},{y:.1f} {x+w:.1f},{y+h:.1f} {x:.1f},{y+h:.1f}"
+            raise ValueError("mux orient must be right, left, up or down")
         self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.65, role="box")
+        result = anchors(x, y, w, h, pts)
+        result["out"] = result[{"up":"top", "down":"bottom"}.get(orient, orient)]
         if inputs:
-            for pos, lbl in inputs:
+            for i, (pos, lbl) in enumerate(inputs, 1):
+                result[f"in{i}"] = {"right": (x,pos), "left": (x+w,pos),
+                                   "down": (pos,y), "up": (pos,y+h)}[orient]
                 if orient == "right":
                     self.txt(x + 5, pos + 4, lbl, size=lbl_size, weight=700, color=RED, align="start", mono=True)
                 elif orient == "left":
@@ -1040,12 +1075,14 @@ class SvgDoc:
                 self.txt(tx, ty, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
             else:
                 self.txt(x + w / 2.0, y - 7, title, size=12, weight=self._module_weight, color=TEXT, align="middle", mono=True)
+        return result
 
     def alu(self, x, y, w, h, title="ALU", sub=None, fill=PAPER):
         sl = h * 0.17
         ny1, ny2 = y + h * 0.36, y + h * 0.64
         nx = x + w * 0.22
-        pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+sl:.1f} {x+w:.1f},{y+h-sl:.1f} {x:.1f},{y+h:.1f} {x:.1f},{ny2:.1f} {nx:.1f},{y+h/2:.1f} {x:.1f},{ny1:.1f}"
+        pts = [(x,y), (x+w,y+sl), (x+w,y+h-sl), (x,y+h),
+               (x,ny2), (nx,y+h/2), (x,ny1)]
         self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.7, role="box")
         cx = x + w * 0.58
         if sub:
@@ -1053,23 +1090,25 @@ class SvgDoc:
             self.txt(cx, y + h / 2.0 + 16, sub, size=12, weight=self._label_weight, color=MUTED, align="middle")
         else:
             self.txt(cx, y + h / 2.0 + 4.5, title, size=13 if w < 56 else 15, weight=self._module_weight, color=INK, align="middle", mono=True)
-        return {"left": (x, y + h / 2.0), "right": (x + w, y + h / 2.0), "in1": (x, y + h * 0.22), "in2": (x, y + h * 0.78)}
+        return anchors(x, y, w, h, pts, {"in1": ("left", .22), "in2": ("left", .78)})
 
     def adder(self, x, y, w, h, label="+", sub=None):
         ins = min(8, h * 0.15)
-        pts = f"{x:.1f},{y:.1f} {x+w:.1f},{y+ins:.1f} {x+w:.1f},{y+h-ins:.1f} {x:.1f},{y+h:.1f}"
+        pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
         self.poly(self.nodes, pts, fill=PAPER, stroke=INK, sw=1.65, role="box")
         if sub:
             self.txt(x + w * 0.52, y + h / 2.0 - 1, label, size=16, weight=700, color=INK, align="middle", mono=True)
             self.txt(x + w * 0.52, y + h / 2.0 + 15, sub, size=11.5, weight=self._label_weight, color=MUTED, align="middle", mono=True)
         else:
             self.txt(x + w * 0.52, y + h / 2.0 + 5, label, size=17, weight=700, color=INK, align="middle", mono=True)
+        return anchors(x, y, w, h, pts, {"in1": ("left", .25), "in2": ("left", .75)})
 
     def cmp_circle(self, cx, cy, r=18, sym="==", kind="ctrl"):
         fill = BLUE_SOFT if kind == "ctrl" else (RED_SOFT if kind == "fwd" else PAPER)
         stroke = BLUE if kind == "ctrl" else (RED if kind == "fwd" else INK)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.65, role="node")
         self.txt(cx, cy + 4.5, sym, size=13, weight=700, color=stroke, align="middle", mono=True)
+        return anchors(cx-r, cy-r, 2*r, 2*r)
 
     def and_gate(self, x, y, w=38, h=36, kind="ctrl"):
         fill = BLUE_SOFT if kind == "ctrl" else PAPER
@@ -1078,15 +1117,25 @@ class SvgDoc:
         d = f"M{x:.1f} {y:.1f} H{x+w-r:.1f} A{r:.1f} {r:.1f} 0 0 1 {x+w-r:.1f} {y+h:.1f} H{x:.1f} Z"
         self.nodes.append(f'<path d="{d}" fill="{fill}" stroke="{stroke}" stroke-width="1.65" data-role="gate"/>')
         self.txt(x + w * 0.43, y + h / 2.0 + 4.5, "&", size=14, weight=700, color=stroke, align="middle", mono=True)
+        result = anchors(x, y, w, h, ports={"in1": ("left", .25), "in2": ("left", .75)})
+        dx = max(0, r-w/2)
+        offset = math.sqrt(max(0, r*r-dx*dx))
+        result.update(top=(x+w/2, y+r-offset), bottom=(x+w/2, y+r+offset))
+        return result
 
     # ==========================================================================
     # Sequence Diagrams, Flowcharts & Layered Stacks
     # ==========================================================================
     def lifeline(self, cx, top_y, bot_y, title, sub=None, box_w=114, box_h=None, kind="hw"):
-        """Draw a lifeline with a 36 px header, or 44 px with a subtitle, unless overridden."""
-        if box_h is None:
-            box_h = 44 if sub else 36
-        self.block(cx - box_w / 2.0, top_y, box_w, box_h, title, sub=sub, kind=kind, title_size=13, sub_size=11.5)
+        """Size the default header for calibrated text. Honor explicit dimensions."""
+        if box_w is None:
+            widths = [self.measure_text(title, 13, self._module_weight)[0]]
+            if sub:
+                widths.append(self.measure_text(sub, 11.5, self._label_weight, True)[0])
+            box_w = math.ceil(max(widths) + 24)
+        header = self.block(cx - box_w / 2.0, top_y, box_w, box_h, title,
+                            sub=sub, kind=kind, title_size=13, sub_size=11.5)
+        box_h = header["bottom"][1] - top_y
         self.line(self.grid, cx, top_y + box_h, cx, bot_y, stroke=SUBTLE, sw=1.25, dash="5 4", role="wire-grid")
         return {"cx": cx, "top": top_y + box_h, "bot": bot_y}
 
@@ -1097,34 +1146,48 @@ class SvgDoc:
         self.rect(self.nodes, left, y1, w, y2 - y1, fill=fill, stroke=stroke, sw=1.25, role="activation")
 
     def seq_msg(self, x1, x2, y, label, kind="data", arrow=True, label_offset=-7,
-                size=12, mono=False, pill=True, *, snap=True, weight=None):
-        """Connect lifelines. At export, snap both ends to bars active at y."""
+                size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None):
+        """Optional y2 marks arrival. Each end meets the bar active at its own time."""
+        y2 = y if y2 is None else y2
+        if x1 == x2:
+            raise ValueError("Messages between distinct lifelines need different x coordinates")
         style = dict(size=size, weight=self._label_weight if weight is None else weight,
                      color=WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0],
                      align="middle", mono=mono, pill=pill)
-        self._messages.append((x1, x2, y, kind, arrow, snap, label, label_offset, style))
+        width = 0
+        if label:
+            # Freeze text metrics now, even if export happens outside font_metrics().
+            width, ascent, descent = self.measure_text(label, size, style["weight"], mono)
+            style["_metrics"] = (width, ascent, descent, self._measure is not None)
+            if y != y2 and label_offset:
+                extent = ascent if label_offset > 0 else descent
+                label_offset = math.copysign(max(abs(label_offset), extent+3), label_offset)
+        self._messages.append((x1, x2, y, y2, kind, arrow, snap, label, label_offset, style, width))
 
     def _sequence_layers(self):
-        # Resolve against all bars regardless of creation order. Keep repeated exports idempotent.
+        def facing_edge(x, y, rightward):
+            active = sorted(((left, right) for left, right, top, bottom in self._activations
+                             if top <= y <= bottom), reverse=not rightward)
+            for left, right in active:
+                if left <= x <= right:
+                    x = right if rightward else left
+            return x
+
         wires, labels = [], []
-        for x1, x2, y, kind, arrow, snap, label, offset, style in self._messages:
-            if snap and x1 != x2:
+        for x1, x2, y, y2, kind, arrow, snap, label, offset, style, width in self._messages:
+            if snap:
                 forward = x1 < x2
-                start, end = sorted((x1, x2))
-                active = sorted((left, right) for left, right, top, bottom in self._activations
-                                if top <= y <= bottom)
-                for left, right in active:
-                    if left <= start <= right:
-                        start = right
-                for left, right in reversed(active):
-                    if left <= end <= right:
-                        end = left
-                if start >= end:
+                x1 = facing_edge(x1, y, forward)
+                x2 = facing_edge(x2, y2, not forward)
+                if (x2-x1) * (1 if forward else -1) <= 0:
                     raise ValueError(f"No space between activation bars for message {label!r} at y={y}")
-                x1, x2 = (start, end) if forward else (end, start)
-            self.wire(f"M{x1:.1f} {y:.1f} H{x2:.1f}", kind=kind, arrow=arrow, layer=wires)
+            self.wire(f"M{x1:.1f} {y:.1f} L{x2:.1f} {y2:.1f}", kind=kind, arrow=arrow, layer=wires)
             if label:
-                self.txt((x1 + x2) / 2.0, y + offset, label, layer=labels, **style)
+                # Keep a horizontal caption clear of the sloping line across its full width.
+                if y != y2 and offset:
+                    clearance = abs((y2-y)/(x2-x1))*(width/2+4)
+                    offset += math.copysign(clearance, offset)
+                self.txt((x1+x2)/2, (y+y2)/2+offset, label, layer=labels, **style)
         return wires, labels
 
     def diamond(self, cx, cy, w, h, title, sub=None, kind="ctrl", title_size=12.5, sub_size=11.5):
@@ -1175,17 +1238,17 @@ class SvgDoc:
     # ==========================================================================
     # Compact Inline Legend
     # ==========================================================================
-    def legend_bar(self, items, y=18, right_x=None, show_cross=False):
+    def legend_bar(self, items, y=18, right_x=None, show_cross=False, *, cross_label="无点交叉 / 实心相连"):
         """Compact borderless inline legend: items = list of (wire_kind, label)."""
         if not items and not show_cross:
             return
         specs = []
         for kind, lbl in items:
             col = WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
-            w_est = 36 + est_text_width(lbl, 12.5) + 18
+            w_est = 36 + self.measure_text(lbl, 12.5, self._label_weight)[0] + 18
             specs.append((kind, lbl, col, w_est))
         if show_cross:
-            specs.append(("cross", "无点交叉 / 实心相连", MUTED, 168))
+            specs.append(("cross", cross_label, MUTED, 56 + self.measure_text(cross_label, 11.5)[0]))
         total_w = sum(s[3] for s in specs)
         rx = (self.w - 16) if right_x is None else right_x
         lx = rx - total_w + 10

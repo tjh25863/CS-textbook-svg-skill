@@ -8,11 +8,18 @@ Usage:
 """
 
 import argparse
+from contextlib import contextmanager
 import math
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 import xml.etree.ElementTree as ET
+
+
+if __package__:
+    from .svg_units import length, numbers
+else:
+    from svg_units import length, numbers
 
 
 class RenderUnavailable(RuntimeError):
@@ -49,10 +56,10 @@ def _svg_dimensions(svg_path):
     h = root.attrib.get("height")
     if w and h:
         try:
-            return round(float(w.removesuffix("px"))), round(float(h.removesuffix("px")))
+            return math.ceil(length(w)), math.ceil(length(h))
         except ValueError:
             pass  # Dimensions with physical units may have a usable viewBox.
-    vb = root.attrib.get("viewBox", "").split()
+    vb = numbers(root.get("viewBox", ""))
     if len(vb) == 4:
         return int(round(float(vb[2]))), int(round(float(vb[3])))
     return 780, 400
@@ -116,6 +123,19 @@ _CONTENT_BBOX_JS = """() => {
             }
         } catch (e) {}
     }
+    // getBBox() omits SVG markers, including tips beyond retracted shafts.
+    for (const el of svg.querySelectorAll('path[data-marker-points]')) {
+        if (!el.getClientRects().length || el.closest('defs,marker,pattern,symbol')) continue;
+        const m = svg.getScreenCTM().inverse().multiply(el.getScreenCTM());
+        for (const pair of el.getAttribute('data-marker-points').trim().split(' ')) {
+            const [x,y] = pair.split(',').map(Number);
+            const p = new DOMPoint(x,y).matrixTransform(m);
+            minX = Math.min(minX,p.x);
+            maxX = Math.max(maxX,p.x);
+            minY = Math.min(minY,p.y);
+            maxY = Math.max(maxY,p.y);
+        }
+    }
     if (!isFinite(minX)) return null;
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }"""
@@ -123,98 +143,100 @@ _CONTENT_BBOX_JS = """() => {
 
 _DOM_CHECK_JS = """() => {
     const svg = document.querySelector('svg');
-    const vb = (svg.getAttribute('viewBox') || `0 0 ${innerWidth} ${innerHeight}`).split(/\\s+/).map(Number);
-    const [vx, vy, vw, vh] = vb.length === 4 ? vb : [0, 0, innerWidth, innerHeight];
-
-    const els = [...document.querySelectorAll('text')]
-        .filter(t => (t.textContent || '').trim().length > 0);
-    const boxes = els.map(t => t.getBBox());
-    // The kit paints a label's background immediately before the text.
-    const pills = els.map(t => {
-        const r = t.previousElementSibling;
-        return r?.matches('rect[data-role="pill"]') ? r : null;
-    });
-    const shapes = [...svg.querySelectorAll('circle[data-role="node"], polygon[data-role="box"]')];
-    const rectBoxes = [...document.querySelectorAll('rect[data-role="box"], rect[data-role="table_hdr"], rect[data-role="activation"]')]
-        .map(r => r.getBBox());
-    const wires = [...document.querySelectorAll('path[data-role^="wire-"]')]
-        .filter(p => p.getAttribute('data-role') !== 'wire-grid');
-
-    const errs = [];
-    for (let i = 0; i < boxes.length; i++) {
-        const a = boxes[i];
-        const la = els[i].textContent.trim();
-        if (a.x < vx || a.y < vy || a.x + a.width > vx + vw || a.y + a.height > vy + vh) {
-            errs.push('CLIP: ' + la);
+    const vb = svg.viewBox.baseVal;
+    const [vx, vy, vw, vh] = vb.width ? [vb.x, vb.y, vb.width, vb.height] : [0, 0, innerWidth, innerHeight];
+    const visible = selector => [...svg.querySelectorAll(selector)].filter(el =>
+        !el.closest('defs,marker,pattern,clipPath,mask,symbol') && el.getClientRects().length &&
+        getComputedStyle(el).visibility === 'visible' && !hidden(el));
+    function hidden(el) {
+        for (; el && el !== svg; el = el.parentElement) {
+            if (Number(getComputedStyle(el).opacity) === 0) return true;
         }
-        for (let j = 0; j < i; j++) {
-            const b = boxes[j];
-            const ox = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-            const oy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-            if (ox > 1.0 && oy > 2.0) {
-                errs.push('OVERLAP: ' + la + ' <-> ' + els[j].textContent.trim());
-            }
-        }
-        const tcx = a.x + a.width / 2, tcy = a.y + a.height / 2;
-        for (const shape of shapes) {
-            if (!shape.isPointInFill(new DOMPoint(tcx, tcy))) continue;
-            // Allow modest font-metric slack at the corners.
-            const dx = Math.max(0, a.width / 2 - 2), dy = Math.max(0, a.height / 2 - 3);
-            if ([-dx, dx].some(x => [-dy, dy].some(y =>
-                !shape.isPointInFill(new DOMPoint(tcx+x, tcy+y))))) {
-                errs.push('OVERFLOW: ' + la + ' in ' + shape.tagName);
-            }
-        }
-        const cands = rectBoxes.filter(rb =>
-            rb.x <= tcx && tcx <= rb.x + rb.width && rb.y <= tcy && tcy <= rb.y + rb.height
-        );
-        if (cands.length > 0) {
-            cands.sort((u, v) => u.width * u.height - v.width * v.height);
-            const rb = cands[0];
-            if (a.x < rb.x - 2.0 || a.x + a.width > rb.x + rb.width + 2.0 ||
-                a.y < rb.y - 2.0 || a.y + a.height > rb.y + rb.height + 2.0) {
-                errs.push('OVERFLOW: ' + la);
-            }
-        }
+        return false;
     }
-
+    const root = svg.getScreenCTM().inverse();
+    const matrix = el => DOMMatrix.fromMatrix(root.multiply(el.getScreenCTM()));
+    function frame(el) {
+        const m = matrix(el), inv = m.inverse(), b = el.getBBox();
+        const corners = (px=0, py=0) => {
+            const dx = Math.max(0, b.width/2-px), dy = Math.max(0, b.height/2-py);
+            return [-dx,dx].flatMap(x => [-dy,dy].map(y =>
+                m.transformPoint({x:b.x+b.width/2+x, y:b.y+b.height/2+y})));
+        };
+        const center = m.transformPoint({x:b.x+b.width/2, y:b.y+b.height/2});
+        const contains = pt => el.isPointInFill(inv.transformPoint(pt));
+        return {el, inv, b, corners, center, contains, quad:corners()};
+    }
+    // A separating axis in either label's local coordinates rules out overlap.
+    function separated(a, b) {
+        const pts = b.quad.map(p => a.inv.transformPoint(p));
+        return ['x','y'].some(axis => {
+            const values = pts.map(pt => pt[axis]);
+            const lo = a.b[axis], hi = lo + a.b[axis === 'x' ? 'width' : 'height'];
+            return Math.min(hi, Math.max(...values)) - Math.max(lo, Math.min(...values))
+                <= (axis === 'x' ? 1 : 2);
+        });
+    }
+    const label = el => el.getAttribute('data-latex') || el.textContent.trim();
+    const labels = visible('text, g[data-role="formula"]').filter(label).map(frame);
+    const shapes = visible('circle[data-role="node"], polygon[data-role="box"], path[data-role="gate"]').map(frame);
+    const rects = visible('rect[data-role="box"], rect[data-role="table_hdr"], rect[data-role="activation"]').map(frame);
+    const wires = visible('path[data-role^="wire-"], line[data-role^="wire-"], polyline[data-role^="wire-"]')
+        .filter(p => p.getAttribute('data-role') !== 'wire-grid');
+    const errs = [];
+    for (const [i,a] of labels.entries()) {
+        const name = label(a.el);
+        if (a.quad.some(p => p.x < vx || p.y < vy || p.x > vx+vw || p.y > vy+vh))
+            errs.push('CLIP: ' + name);
+        for (let j = 0; j < i; j++) {
+            const b = labels[j];
+            if (!separated(a,b) && !separated(b,a))
+                errs.push('OVERLAP: ' + name + ' <-> ' + label(b.el));
+        }
+        for (const shape of shapes) {
+            if (shape.contains(a.center) && a.corners(2,3).some(p => !shape.contains(p)))
+                errs.push('OVERFLOW: ' + name + ' in ' + shape.el.tagName);
+        }
+        for (const r of rects) {
+            if (!r.contains(a.center)) continue;
+            const b = r.b;
+            if (a.quad.map(p => r.inv.transformPoint(p)).some(p =>
+                p.x < b.x-2 || p.x > b.x+b.width+2 || p.y < b.y-2 || p.y > b.y+b.height+2))
+                errs.push('OVERFLOW: ' + name);
+        }
+        const pill = a.el.previousElementSibling;
+        if (pill?.matches('rect[data-role="pill"]') && getComputedStyle(pill).fill !== 'none'
+            && Number(getComputedStyle(pill).fillOpacity) >= .85) a.pill = frame(pill);
+    }
     for (const p of wires) {
-        const role = p.getAttribute('data-role') || 'wire';
-        const len = p.getTotalLength();
-        const pts = [];
-        const step = 3.0;
-        for (let d = 0; d <= len; d += step) pts.push(p.getPointAtLength(d));
-        pts.push(p.getPointAtLength(len));
+        const m = matrix(p), len = p.getTotalLength(), pts = [];
+        const step = 3 / Math.max(1, Math.hypot(m.a,m.b), Math.hypot(m.c,m.d));
+        for (let d = 0; d < len; d += step) pts.push(m.transformPoint(p.getPointAtLength(d)));
+        pts.push(m.transformPoint(p.getPointAtLength(len)));
         for (const attr of ['data-tip-end', 'data-tip-start']) {
             const v = p.getAttribute(attr);
             if (v) {
-                const [tx, ty] = v.split(',').map(Number);
-                pts.push({x: tx, y: ty});
+                const [x,y] = v.split(',').map(Number);
+                pts.push(m.transformPoint({x,y}));
             }
         }
-        for (let i = 0; i < boxes.length; i++) {
-            const a = boxes[i];
-            const pill = pills[i];
-            const cover = pill && (p.compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING)
-                && getComputedStyle(pill).fill !== 'none' && Number(getComputedStyle(pill).fillOpacity) >= 0.85;
-            const x1 = a.x + 1.5, x2 = a.x + a.width - 1.5;
-            const y1 = a.y + 2.0, y2 = a.y + a.height - 2.0;
-            if (x2 <= x1 || y2 <= y1) continue;
-            if (pts.some(pt => pt.x >= x1 && pt.x <= x2 && pt.y >= y1 && pt.y <= y2 &&
-                !(cover && pill.isPointInFill(pt)))) {
-                errs.push('WIRE-TXT: ' + role + ' hits ' + els[i].textContent.trim());
-            }
+        for (const a of labels) {
+            const cover = a.pill && (p.compareDocumentPosition(a.pill.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+            const b = a.b;
+            if (pts.some(pt => {
+                const {x,y} = a.inv.transformPoint(pt);
+                return x >= b.x+1.5 && x <= b.x+b.width-1.5 && y >= b.y+2 && y <= b.y+b.height-2
+                    && !(cover && a.pill.contains(pt));
+            })) errs.push('WIRE-TXT: ' + p.getAttribute('data-role') + ' hits ' + label(a.el));
         }
     }
     return errs;
 }"""
 
 
-def render_batch(
-    svg_items, scale=2, check_dom=True, allow_overlap=False,
-    export_pdf=False, export_gray=False, auto_fit=False, fit_pad=18.0, in_place=False,
-):
-    """Render SVGs to PNG (and optional PDF / grayscale PNG) with real DOM verification."""
+@contextmanager
+def browser_session():
+    """Share launch options between optional font measurement and export."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -228,81 +250,89 @@ def render_batch(
     if executable:
         launch_kwargs["executable_path"] = executable
 
-    if scale <= 0 or fit_pad < 0:
-        raise ValueError("Use positive --scale and nonnegative --pad.")
-    issues = []
-    outputs = []
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(**launch_kwargs)
         except Exception as exc:
             raise RenderUnavailable(
-                "No local Chrome/Edge or Playwright Chromium browser found; skip rendering or install Chrome/Edge."
+                f"Could not launch browser: {str(exc).splitlines()[0]}"
             ) from exc
         try:
-            context = browser.new_context(device_scale_factor=scale)
-            page = context.new_page()
-            for item in svg_items:
-                if isinstance(item, (tuple, list)):
-                    svg_p, w, h = Path(item[0]).resolve(), int(round(item[1])), int(round(item[2]))
-                else:
-                    svg_p = Path(item).resolve()
-                    w, h = _svg_dimensions(svg_p)
-
-                page.set_viewport_size({"width": w, "height": h})
-                page.goto(svg_p.as_uri(), wait_until="load")
-                page.evaluate("document.fonts.ready")
-
-                content_bb = page.evaluate(_CONTENT_BBOX_JS)
-                if auto_fit and not content_bb:
-                    raise ValueError(f"Cannot fit {svg_p.name}: no measurable content")
-                if content_bb:
-                    if auto_fit:
-                        dest = fit_path(svg_p, in_place)
-                        w, h = _rewrite_svg_fit(svg_p, dest, content_bb, pad=fit_pad)
-                        svg_p = dest
-                        page.set_viewport_size({"width": w, "height": h})
-                        page.goto(svg_p.as_uri(), wait_until="load")
-                        page.evaluate("document.fonts.ready")
-                        print(f"[FIT] {svg_p.name} -> {w}x{h} (pad={fit_pad:g}px)")
-                    else:
-                        sug_h = int(math.ceil(content_bb["y"] + content_bb["height"] + fit_pad))
-                        if h - sug_h > 40:
-                            print(f"[HINT] {svg_p.name}: excess bottom whitespace (~{h - sug_h}px); consider height={sug_h} or --fit")
-
-                if check_dom:
-                    problems = page.evaluate(_DOM_CHECK_JS)
-                    if problems:
-                        issues.append(f"{svg_p.name}: " + "; ".join(problems))
-
-                png_p = svg_p.with_suffix(".png")
-                page.screenshot(path=str(png_p))
-                outputs.append(png_p)
-                print(f"[PNG] {png_p} ({w}x{h} @{scale}x)")
-
-                if export_pdf:
-                    pdf_p = svg_p.with_suffix(".pdf")
-                    page.pdf(
-                        path=str(pdf_p),
-                        width=f"{w}px",
-                        height=f"{h}px",
-                        print_background=True,
-                        margin={"top": "0px", "right": "0px", "bottom": "0px", "left": "0px"},
-                    )
-                    outputs.append(pdf_p)
-                    print(f"[PDF] {pdf_p} ({w}x{h}px, embedded fonts)")
-
-                if export_gray:
-                    gray_p = svg_p.with_name(svg_p.stem + "_gray.png")
-                    page.evaluate("document.documentElement.style.filter = 'grayscale(1)'")
-                    page.screenshot(path=str(gray_p))
-                    outputs.append(gray_p)
-                    print(f"[GRAY] {gray_p}")
-
-            context.close()
+            yield browser
         finally:
             browser.close()
 
+
+def render_batch(
+    svg_items, scale=2, check_dom=True, allow_overlap=False,
+    export_pdf=False, export_gray=False, auto_fit=False, fit_pad=18.0, in_place=False,
+):
+    """Render SVGs to PNG (and optional PDF / grayscale PNG) with real DOM verification."""
+    if scale <= 0 or fit_pad < 0:
+        raise ValueError("Use positive --scale and nonnegative --pad.")
+    issues = []
+    outputs = []
+    with browser_session() as browser:
+        context = browser.new_context(device_scale_factor=scale)
+        page = context.new_page()
+        for item in svg_items:
+            if isinstance(item, (tuple, list)):
+                svg_p, w, h = Path(item[0]).resolve(), int(round(item[1])), int(round(item[2]))
+            else:
+                svg_p = Path(item).resolve()
+                w, h = _svg_dimensions(svg_p)
+
+            page.set_viewport_size({"width": w, "height": h})
+            page.goto(svg_p.as_uri(), wait_until="load")
+            page.evaluate("document.fonts.ready")
+
+            content_bb = page.evaluate(_CONTENT_BBOX_JS)
+            if auto_fit and not content_bb:
+                raise ValueError(f"Cannot fit {svg_p.name}: no measurable content")
+            if content_bb:
+                if auto_fit:
+                    dest = fit_path(svg_p, in_place)
+                    w, h = _rewrite_svg_fit(svg_p, dest, content_bb, pad=fit_pad)
+                    svg_p = dest
+                    page.set_viewport_size({"width": w, "height": h})
+                    page.goto(svg_p.as_uri(), wait_until="load")
+                    page.evaluate("document.fonts.ready")
+                    print(f"[FIT] {svg_p.name} -> {w}x{h} (pad={fit_pad:g}px)")
+                else:
+                    sug_h = int(math.ceil(content_bb["y"] + content_bb["height"] + fit_pad))
+                    if h - sug_h > 40:
+                        print(f"[HINT] {svg_p.name}: excess bottom whitespace (~{h - sug_h}px); consider height={sug_h} or --fit")
+
+            if check_dom:
+                problems = page.evaluate(_DOM_CHECK_JS)
+                if problems:
+                    issues.append(f"{svg_p.name}: " + "; ".join(problems))
+
+            png_p = svg_p.with_suffix(".png")
+            page.screenshot(path=str(png_p))
+            outputs.append(png_p)
+            print(f"[PNG] {png_p} ({w}x{h} @{scale}x)")
+
+            if export_pdf:
+                pdf_p = svg_p.with_suffix(".pdf")
+                page.pdf(
+                    path=str(pdf_p),
+                    width=f"{w}px",
+                    height=f"{h}px",
+                    print_background=True,
+                    margin={"top": "0px", "right": "0px", "bottom": "0px", "left": "0px"},
+                )
+                outputs.append(pdf_p)
+                print(f"[PDF] {pdf_p} ({w}x{h}px, embedded fonts)")
+
+            if export_gray:
+                gray_p = svg_p.with_name(svg_p.stem + "_gray.png")
+                page.evaluate("document.documentElement.style.filter = 'grayscale(1)'")
+                page.screenshot(path=str(gray_p))
+                outputs.append(gray_p)
+                print(f"[GRAY] {gray_p}")
+
+        context.close()
     if issues:
         msg = "DOM font-metrics review flags:\n  " + "\n  ".join(issues)
         if allow_overlap:

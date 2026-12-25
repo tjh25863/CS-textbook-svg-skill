@@ -38,10 +38,28 @@ doc.to_svg()                # -> str
 For `thesis`, ordinary labels and messages default to 400, module titles to 600, table headers and emphasized values to 700. Explicit `txt(weight=...)`, `edge(label_weight=...)` and `seq_msg(weight=...)` take precedence.
 
 - `doc.txt(x, y, s, size=13, weight=400, color=TEXT, align="start", mono=False, math=False, cls="", layer=None, pill=False, pill_fill=PAPER, pill_opacity=0.94, auto_scale=True)`
-- `doc.rich_txt(x, y, spans, size=12, align="start", mono=True, layer=None, auto_scale=True)` — `spans`: list of `(text, color, bold, underline)`
+- `doc.rich_txt(x, y, spans, size=12, align="start", mono=True, layer=None, auto_scale=True)` — `spans`: list of `(text, color, bold, underline[, shift])`. The optional `shift` is `"sub"` or `"sup"`. These remain editable SVG text.
+- `doc.measure_text(s, size=13, weight=400, mono=False, math=False, auto_scale=True)` returns `(advance, ascent, descent)` in drawing units. Estimates are the default. For real local font measurements, use `with doc.font_metrics():` around layout and export. This optional context uses Playwright and a browser, caches repeated measurements and applies them to automatic widths and label backgrounds.
 
-### Routing, Edges & Arrows (auto-retracted sharp tips!)
-- `doc.wire(d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None)` — `d`: SVG path (`M/L/H/V/Q/C`)
+#### Optional LaTeX math
+
+- `doc.latex(x, y, source, size=16, color=TEXT, align="start", *, valign="baseline", display=True, engine="latex", preamble="", auto_scale=True, layer=None)` returns the ink bounds `x, y, w, h` and `baseline` in a dict. Horizontal alignment accepts `start`, `middle` or `end`. Vertical alignment accepts `baseline`, `top`, `middle` or `bottom`.
+- `doc.measure_latex(source, size=16, *, display=True, engine="latex", preamble="", auto_scale=True)` returns `(width, ascent, descent)`. Measurements and placement reuse the same in-memory outlines across sizes and colors.
+- Install `latex` or `xelatex`, `amsmath`, `amssymb` and `dvisvgm` locally. Use a math expression without outer delimiters. For multiple lines use a math-mode environment such as `aligned`. Set `display=False` for inline style. Choose `engine="xelatex"` for Unicode with suitable installed fonts. Use `preamble` for trusted package declarations and macros.
+- Only compile reviewed source and preambles. TeX runs locally with shell escape disabled and a timeout. This does not sandbox arbitrary TeX. Avoid commands that need external programs, document-level layout or driver specials. Missing tools or compilation failures are reported explicitly.
+- Each formula is a self-contained vector group. Its `data-latex`, `data-engine`, `data-display` and optional `data-preamble` retain the source settings. Edit the generator and regenerate to change symbols. Editing metadata alone does not redraw paths. The group moves and scales as a unit. Static checks use its stored bounds and nominal size, while the browser measures the rendered paths. Viewing and exporting a finished SVG require no TeX installation.
+
+### Anchors and optional layout helpers
+
+`block`, `mux`, `alu`, `adder`, `pipe_reg`, `cmp_circle`, `and_gate`, `graph_node` and `fsm_node` return a dict of `(x, y)` points keyed by `left`, `right`, `top` and `bottom`. Each point is on the contour along the corresponding centerline. The ALU’s `left` lands in its notch. Use `in1` and `in2` for its operands, as for an adder or AND gate. A MUX provides `out` and numbered inputs in the supplied order. Register fields have paired `in1` and `out1`, etc.
+
+Import these optional functions from `svg_kit`. They return coordinates without drawing anything.
+
+- `distribute(start, end, sizes)` returns leading positions along either axis with equal gaps. A single item is centered.
+- `route_ortho(start, end, obstacles=(), gap=8)` returns points for `doc.ortho_wire`. Supply intermediate rectangles as `(x, y, w, h)`, excluding the endpoint nodes. It considers up to two bends and raises `ValueError` if no candidate clears the obstacles. Check port directions, other wires and arrow space. Use explicit waypoints for more control.
+
+### Routing, Edges & Arrows
+- `doc.wire(d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None)` — `d` accepts absolute and relative `M/L/H/V/Q/T/C/S/A` commands. Use open paths for arrows. Arcs are approximated by cubic segments. Curved tips use explicit triangles. Use `Z` only without arrows.
 - `doc.ortho_wire(pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False)` — `pts`: `[(x, y), ...]`
 - `doc.dot(x, y, kind="data", r=3.0, tap=False)` — `tap=True` marks a forwarding source tap (`tap-dot`) instead of a 3-way junction (`dot`)
 - `doc.edge(p1, p2, kind="bw", arrow=True, arrow_start=False, trim1=0.0, trim2=0.0, bend=0.0, sw=None, dash=None, fg=False, label=None, label_offset=(0, 0), label_size=12, label_color=None, label_weight=None, label_mono=False, label_math=False, label_pill=False)`
@@ -51,10 +69,12 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 ### Containers, Blocks, Tables, Matrices, Arrays & Bit-Fields
 - `doc.domain_panel(x, y, w, h, title=None, tag=None, tone="white", dash=None, rx=0, title_size=13, tag_size=12)` — `tone`: `"white"|"side"|"blue"|"bw"`
 - `doc.panel_header(cx, y, title, size=14.5, color=None)`
-- `doc.block(x, y, w, h, title, sub=None, lines=None, kind="hw", rx=0, clk=False, title_size=13, sub_size=12, line_size=12, *, outline=None)` — `kind`: `"hw"|"reg"|"ctrl"|"blue"|"red"|"green"|"amber"|"muted"|"bw"|"bw_alt"|"bw_inv"`. `lines` accepts strings or `(str, color, is_mono)` tuples.
+- `doc.block(x, y, w, h, title, sub=None, lines=None, kind="hw", rx=0, clk=False, title_size=13, sub_size=12, line_size=12, *, outline=None, ports=None)` — `kind`: `"hw"|"reg"|"ctrl"|"blue"|"red"|"green"|"amber"|"muted"|"bw"|"bw_alt"|"bw_inv"`. `lines` accepts strings or `(str, color, is_mono)` tuples.
+  - Pass `None` for `w` or `h` to size that dimension from the labels. Check clearance for custom contours.
+  - Optional `ports` maps an extra anchor name to `(side, fraction)`. Fractions run from 0 to 1, top to bottom on the left and right, left to right on the top and bottom. For a concave outline the outermost intersection from that side is used.
   - Omit `outline` for a rectangle with corner radius `rx`. For a polygon, pass at least three distinct `(u, v)` vertices in perimeter order. Each coordinate ranges from 0 to 1 within the block, measured from the top left. The kit scales the outline to the block and closes it automatically.
   - Polygons retain the preset styling and centered text layout. The corner radius and internal divider apply only to rectangles. Leave space for labels and any bottom-center clock mark. For asymmetric label placement or curved symbols, compose `poly`, `path`, `circle` and `txt` directly.
-- `doc.table_block(x, y, cols, rows, hdr_h=28, row_h=30, header_fill=INK, header_text=PAPER, highlight_rows=None, hdr_size=12, cell_size=12, mono=True)` — `cols`: `[(width, hdr)]`, `highlight_rows` maps each selected row to `(bg, fg)`. Use `(BLUE_SOFT, BLUE)` for a blue selection. Selected rows automatically use bold text (weight 700). Returns a dict with `x`, `y`, `w`, `h`, `row_cys` (row centers) and `col_xs` (column bounds as `(x1, x2)` pairs).
+- `doc.table_block(x, y, cols, rows, hdr_h=28, row_h=30, header_fill=INK, header_text=PAPER, highlight_rows=None, hdr_size=12, cell_size=12, mono=True)` — `cols`: `[(width, hdr)]`, `highlight_rows` maps each selected row to `(bg, fg)`. Use `(BLUE_SOFT, BLUE)` for a blue selection. Selected rows automatically use bold text (weight 700). A column width of `None` fits the header and cells. `hdr_h=None` and `row_h=None` use calibrated font sizes. Table and matrix data must match the declared dimensions. Returns a dict with `x`, `y`, `w`, `h`, `row_cys` (row centers) and `col_xs` (column bounds as `(x1, x2)` pairs).
 - `doc.matrix(x, y, cell_size, row_labels, col_labels, values, shade_pred=None, shade_fill=BW_SOFT, border_color=BW_GRID, label_color=BW_MID, text_size=13, label_size=13)` → returns a dict with `x`, `y`, `w`, `h`
 - `doc.array_strip(x, y, cell_w, cell_h, values, indices=None, highlight=None, rx=0, gap=0, val_size=14, idx_size=12)` — `highlight`: `{idx: "inv"|"soft"|"blue"|"green"|"amber"|(fill,stroke,fg,bold)}` → **returns** `[cx_0, cx_1, ...]`
 - `doc.bit_row(x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12)` — `fields`: `[(w, bits_str, name[, val[, fill]])]` → **returns** `[(x1, x2), ...]`
@@ -68,11 +88,11 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 
 ### Sequence Diagrams, Flowcharts & Layered Stacks
 - `doc.lifeline(cx, top_y, bot_y, title, sub=None, box_w=114, box_h=None, kind="hw")`
-  - With `box_h=None`, the header is 44 px tall with a subtitle and 36 px without one. An explicit height takes precedence. For mixed headers, use a shared height of 44 px to align their bottoms.
+  - With `box_h=None`, the header starts at 44 px with a subtitle or 36 px without one and grows for larger calibrated text. Use `box_w=None` to fit the labels. Explicit dimensions take precedence.
   - Returns `{"cx": cx, "top": top_y + resolved_height, "bot": bot_y}`. Place messages below the returned `top`.
 - `doc.activation_bar(cx, y1, y2, w=12, fill=BLUE_SOFT, stroke=BLUE)`
-- `doc.seq_msg(x1, x2, y, label, kind="data", arrow=True, label_offset=-7, size=12, mono=False, pill=True, *, snap=True, weight=None)`
-  - Supply the two lifeline centers. At export, both endpoints stop at the facing edges of activation bars spanning `y`, in either direction and regardless of call order. Labels center on the visible line. Use `snap=False` for explicit endpoints.
+- `doc.seq_msg(x1, x2, y, label, kind="data", arrow=True, label_offset=-7, size=12, mono=False, pill=True, *, y2=None, snap=True, weight=None)`
+  - Supply lifeline centers, send time `y` and optional arrival time `y2`. Omit `y2` for a horizontal message. At export, each end snaps to the facing edge of the bar active at its own time, regardless of call order. A nonzero label offset allows for slope and label width. Use `snap=False` for explicit endpoints.
 - `doc.diamond(cx, cy, w, h, title, sub=None, kind="ctrl", title_size=12.5, sub_size=11.5)` → returns the vertex coordinates `{"top": (cx, cy-h/2), "bottom": (cx, cy+h/2), "left": (cx-w/2, cy), "right": (cx+w/2, cy)}`
 - `doc.layer_stack(x, y, w, layers, layer_h=40, gap=6, title_size=13, sub_size=11.5)` — `layers`: `[(title[, sub[, kind]])]` → returns one dict per layer in a list. Each includes `x`, `y`, `w`, `h`, `cy` and the edge centers `left`, `right`, `top`, `bottom` as `(x, y)` tuples.
 
@@ -82,9 +102,9 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 - `doc.split_cell(cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32)` — `shade`: `"none"|"left"|"right"` → returns a dict mapping `left`, `right`, `top`, `bottom` to edge centers as `(x, y)` tuples
 - `doc.pipe_reg(x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5)`
 - `doc.mux(x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5)`
-- `doc.alu(x, y, w, h, title="ALU", sub=None, fill=PAPER)` → returns a dict mapping `left`, `right`, `in1`, `in2` to `(x, y)` tuples
+- `doc.alu(x, y, w, h, title="ALU", sub=None, fill=PAPER)`
 - `doc.adder(x, y, w, h, label="+", sub=None)` / `doc.cmp_circle(cx, cy, r=18, sym="==", kind="ctrl")` / `doc.and_gate(x, y, w=38, h=36, kind="ctrl")` / `doc.clk_tick(cx, by, size=5.5, stroke=INK)`
-- `doc.legend_bar(items, y=18, right_x=None, show_cross=False)` — `items`: `[(wire_kind, label), ...]`
+- `doc.legend_bar(items, y=18, right_x=None, show_cross=False, *, cross_label="无点交叉 / 实心相连")` — `items` accepts `(wire_kind, label)` pairs. Set `cross_label` and `time_grid(axis_label=...)` in the figure’s language.
 
 ### Low-Level Primitives (pass explicit layer: `doc.bg`, `doc.grid`, `doc.wires`, `doc.nodes`, `doc.fg_wires`, `doc.junctions`, `doc.texts`)
 - `doc.rect(layer, x, y, w, h, fill=PAPER, stroke=INK, sw=1.5, rx=0, dash=None, role=None, opacity=None)`
@@ -99,24 +119,28 @@ For `thesis`, ordinary labels and messages default to 400, module titles to 600,
 
 ### Unified Pipeline (`scripts/check.py`)
 ```powershell
-python "<skill_dir>\scripts\check.py" my_fig.py [out.svg] [--scale 2] [--fit] [--pad 18] [--pdf] [--gray] [--strict] [--skip-render] [--min-pt 6.5]
+python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [--pad 18] [--pdf] [--gray] [--strict] [--skip-render] [--min-pt 6.5]
 ```
 - `--gray` adds a separate grayscale PNG only when requested. It leaves the original colors intact.
 - A generator receives a temporary SVG path. Write a self-contained SVG there. The tool validates new output before replacing the destination. With `--fit`, it fits the generated file at the requested path.
 - For existing SVGs, pass just the SVG path and flags. Both tools write a sibling `*_fit.svg` with matching exports when fitting. Use `--in-place` only for an intentional overwrite. Only `data-role="canvas-bg"` marks a resizable background.
 - `check.py` checks the final SVG after any fit. Exit 0 means PASS, 1 means failure, and 2 means PARTIAL for unavailable rendering or conflicting export requests. Invalid arguments also exit 2. Explicit `--skip-render` alone requests a static check.
-- Geometry checks work best with the kit's flat SVG, numeric coordinates and semantic roles. Inspect external files with groups, transforms, CSS or custom paths manually. Use `--strict` when every warning should fail the check.
+- Static checks follow nested groups, SVG transform attributes, inherited font sizes, inline absolute lengths and common physical units. Browser checks measure shaped text in the root viewBox. Inspect complex CSS, relative units, positioned spans and reused symbols separately.
+- For direct SVG, tag wires with `data-role="wire-data"` on a path, line or polyline. Use `box` on rectangles and polygons, `node` on circles and `dot` for connected junctions. Untagged geometry has limited coverage.
+- `--strict` promotes warnings to failures. Editorial notes never fail a check. Run the regression suite from the skill root with `python -m unittest discover -s tests`. Set `SVG_BROWSER_TESTS=1` for browser verification and `SVG_TEX_TESTS=1` for local LaTeX tests.
 
 ### Individual Tools
 - `audit_svg.py fig.svg [...] [--min-pt 6.5] [--strict]`
 - `render_svg.py fig.svg [...] [--scale 2] [--fit] [--in-place] [--pad 18] [--pdf] [--gray] [--no-check] [--allow-overlap]`
 
 ### `audit_svg.py` Checks
+
+Formulas participate in label checks as single groups. Geometry checks approximate curves and do not include every stroke, marker or filter effect.
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
 | `[TXT-TXT]` | Error | Two text elements overlap |
 | `[WIRE-TXT]` | Error | Wire or arrowhead tip crosses un-pilled text |
-| `[WIRE-NODE]` | Error | Wire cuts through a node or an arrow tip lands inside an activation bar |
+| `[WIRE-NODE]` | Error | Wire cuts through a node or an arrow tip lands inside a node or activation bar |
 | `[WIRE-EDGE]` | Error | Wire merges collinearly with a box border (`> 8 px`) |
 | `[WIRE-OVERLAP]` | Error | Two wires overlap collinearly (H, V, or diagonal) |
 | `[WIRE-ARROW]` | Error | Another wire passes through / obscures an arrowhead |
@@ -124,10 +148,13 @@ python "<skill_dir>\scripts\check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 | `[T-NO-DOT]` | Error | Non-arrow wire ends on interior of another wire without a dot |
 | `[WIRE-STUB]` | Error | Dangling non-arrow wire endpoint floating in space |
 | `[CLK-HIT]` | Error | Non-control wire or text hits a clock triangle |
-| `[OUT-CANVAS]` | Error | Text extends outside the SVG `viewBox` |
+| `[OUT-CANVAS]` | Error | Label, formula, shape, path or recorded arrow tip extends outside the SVG `viewBox` |
 | `[TXT-OVERFLOW]` | Error | Text overflows a box, header, circle or polygon |
 | `[PRINT-FONT]` | Error | Label size at `data-print-mm` `< --min-pt` (default `6.5 pt`) |
 | `[ARROW-CAP]` | Error | Arrowed wire uses `square`/`round` linecap or `refX` narrower than stroke |
 | `[ARROW-CRAMPED]` | Mixed | Very short fallback arrow is an error. A bent lead-in below 14 px is a warning |
 | `[LOW-CONTRAST]` | Warning | Similar hex text and box colors |
-| `[PROSE-WARN]` | Warning | Verbose sentence or `注：`/`Note:` prefix inside diagram |
+| `[SVG-LIMIT]` | Warning | Static review skipped or approximated unsupported layout features |
+| `[PROSE-WARN]` | Note | Long prose or a note prefix |
+| `[TEXT-PARAGRAPH]` | Note | Consecutive aligned labels may form a paragraph |
+| `[TEXT-DENSITY]` | Note | Prose-like labels occupy a large share of the figure |
