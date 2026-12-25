@@ -26,13 +26,19 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 也可以下载 [ZIP 压缩包](https://github.com/tjh25863/CS-textbook-svg-skill/archive/refs/heads/main.zip)，将解压后的文件夹改名为 `textbook-svg-diagram`，放到 Agent 的技能目录。确保 `SKILL.md`、`scripts/` 和 `references/` 位于同一层。
 
-### 让 Agent 画一张图
+### 让 Agent 画图
 
-如果 Agent 支持 `$` 调用，可以直接输入下面的提示词。
+如果 Agent 支持 `$` 调用，可以直接使用下面的提示词。
+
+**已经知道要画什么图**，可以直接说出主题和图的类型，也可以附上草图或相关段落。
 
 > 用 `$textbook-svg-diagram` 画 TCP 三次握手时序图
 
-你也可以附上草图，或提供报告、论文中的相关段落。图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
+**还没想好报告里该放哪些图**，可以把项目代码、报告模板和课程设计要求交给 Agent，让它规划整篇报告的配图。
+
+> 用 `$textbook-svg-diagram` 为我的课程设计报告配图。请结合项目代码、报告模板和课设要求，判断哪些内容用图更容易讲清楚，自行选择图的类型和数量。根据代码中的实际逻辑绘制清晰、美观、风格统一的插图，并说明每张图适合放在哪一节、能帮读者看懂什么。
+
+图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
 
 ## 运行 Python 示例
 
