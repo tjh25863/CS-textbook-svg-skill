@@ -2,7 +2,7 @@
 
 ## 1. Built-in palettes
 
-Prefer the named colors and styles in [svg_kit.py](../scripts/svg_kit.py). Start with `color` and add accents where they help readers follow the diagram. Keep each color's meaning consistent. Use a different palette when the user or a supplied reference calls for it.
+Prefer the named colors and styles in [svg_kit.py](../scripts/svg_kit.py). The roles below are suggestions. Choose meanings that fit the subject and keep them consistent across related figures. Set the colors and component styles explicitly. Changing `mode` from `color` to `semantic` alone leaves the drawing unchanged. `bw` converts supported paints to grayscale on export.
 
 ### `color` — Dual-Accent Textbook
 Best for system/hardware architectures, microarchitecture, lookup tables + logic, OS/network subsystems, FSMs, flowcharts and protocol frames.
@@ -22,7 +22,7 @@ Best for system/hardware architectures, microarchitecture, lookup tables + logic
 
 > Choose flexibly among `BLUE_SOFT` vs `BLUE_TINT` and `HDR_DARK`/`TEXT`/`INK` vs `HDR_BG` based on the figure’s density and visual weight; keep choices consistent within a figure and across sibling figures. Structural logic gates (`cmp_circle`, `and_gate`) and flowchart decisions (`diamond`) default to neutral (`kind="hw"`).
 
-Use `blue` and `red` for solid accent wires. Reserve `ctrl` and `fwd` for the control and feedback roles below.
+Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed or dash-dot stroke carries a specific meaning.
 
 | Wire `kind` | Color | Stroke Width | Dash Pattern | Semantic Meaning |
 | :--- | :--- | :--- | :--- | :--- |
@@ -35,24 +35,22 @@ Use `blue` and `red` for solid accent wires. Reserve `ctrl` and `fwd` for the co
 
 ---
 
-### `semantic` — Cross-Modal Semantic Color (Space-Time / Multi-Track Style)
-Best for execution pipelines, multi-thread schedules, cache coherence, and hazard/dependency tracing. Use `semantic` tracks (green/cyan/amber) to trace distinct dependency chains in space-time diagrams, rather than mixing them with macro-architecture `fwd` red feedback wires.
+### `semantic` — Dependency and timeline colors
 
-A typical cell uses a **crisp `#111111` outline** (`sw=1.2–1.35`), filled with a **balanced low-saturation pastel** paired with a **high-contrast dark ink** for arrows and cross-linked text tokens:
+These hues can distinguish dependency chains, participants or event types. Choose one encoding per figure. Use dark ink for arrows and text, and a lighter fill of the same hue for related regions.
 
-| Track | Pastel Fill | Matching Dark Ink | Semantic Role |
+| Track | Pastel Fill | Matching Dark Ink | Possible uses |
 | :--- | :--- | :--- | :--- |
-| **Pine Green** | `#dcf3e5` (`GREEN_SOFT`) | `#15803d` (`GREEN`) | 0-stall forwarding, hit, parallel safe, write half-cell, valid target |
-| **Teal Cyan** | `#dcf2f6` (`CYAN_SOFT`) | `#0e7490` (`CYAN`) | Read half-cell, secondary bypass/stream, thread B (distinct from `BLUE`) |
-| **Warm Amber** | `#fef0c7` (`AMBER_SOFT`) | `#b45309` (`AMBER`) | Stall/wait dependency (e.g., load-use), miss, contention |
+| **Pine Green** | `#dcf3e5` (`GREEN_SOFT`) | `#15803d` (`GREEN`) | Forwarding, hit, valid entry |
+| **Teal Cyan** | `#dcf2f6` (`CYAN_SOFT`) | `#0e7490` (`CYAN`) | Another stream, read phase |
+| **Warm Amber** | `#fef0c7` (`AMBER_SOFT`) | `#b45309` (`AMBER`) | Stall, miss, contention |
 | **Neutral Void** | `#f4f4f5` (`VOID_BG`) | `#475569` (`VOID_TXT`), border `#64748b` dashed | Bubble, flush, idle slot, evicted/invalid entry |
 
-**Cross-Modal Linking Technique**:
-In the left instruction/event column, use `doc.rich_txt(...)` to color the **producer** register/variable in the track's dark ink (bold), and color + **underline** the **consumer** operand in the same dark ink. Use the exact same color for the dependency arrow, shaded cell half, and any concise bottom cycle tag.
+When readers need to match operands across instructions, `rich_txt` can emphasize the producer and underline its consumers. Keep the convention consistent and avoid assigning colors or text styles without a distinct meaning.
 
 ---
 
-### `bw` — Pure B&W Monochrome Textbook
+### `bw` — Monochrome textbook
 Use when a monochrome figure is requested or when matching an existing black-and-white series.
 
 | Token | Hex | Visual Role |
@@ -72,46 +70,26 @@ Use when a monochrome figure is requested or when matching an existing black-and
 
 ---
 
-## 2. Typography & Placement Width
+## 2. Typography and reading size
 
-The kit uses the placement width (`data-print-mm`, default 150 mm) and SVG width `W` to estimate label size. Set the width if the document specifies one.
+Match the document's type and check the figure at its intended size. For dense figures, compact labels can work well. Keep secondary text legible and give related figures similar apparent type sizes.
 
-$$\text{Label Size (pt)} = \text{font\_px} \times \frac{\text{print\_mm} \times 72 / 25.4}{W}$$
+The kit estimates type size from the viewBox width and `print_mm` (default 150 mm). Set that width if known. Automatic sizing runs before cropping, so choose a canvas close to the content. The audit defaults to a 6 pt minimum. See [sizing controls](api.md#1-constructor--export) for details.
 
-Aim for at least 6.5 pt for ordinary labels. Short secondary labels can use 6 pt when legible. The pixel sizes below are starting points for the suggested canvas widths.
+### Font profiles and language
 
-| Target Layout | `data-print-mm` | Column Width (pt) | Recommended Canvas `W` | Small Label `px` | Body Label `px` | Panel Header `px` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Standard A4 full text width | `150` | `425.2 pt` | `720–820 px` | `12 px` | `13–14 px` | `14.5–16 px` |
-| Compact single-column / FSM | `150` | `425.2 pt` | `640–720 px` | `11.5 px` | `12.5–13.5 px` | `14–15 px` |
-| Half-column / side-by-side | `75` | `212.6 pt` | `380–440 px` | `12.5 px` | `13.5–14.5 px` | `15 px` |
-| Wide landscape / A3 fold-out | `360–400` | `1020–1134 pt` | `1800–2000 px` | `11.5 px` | `12.5–14 px` | `15–16 px` |
-
-### Font Profiles & Language Adaptation Discipline
-Pass `font_profile` to `SvgDoc(...)` according to the target medium:
-
-| `font_profile` | Body Font Stack | Monospace Stack | Best For |
-| :--- | :--- | :--- | :--- |
-| `"sans"` / `"slides"` *(default)* | `"Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif` | `Consolas, "Cascadia Mono", "JetBrains Mono", "Microsoft YaHei", monospace` | Course reports, slides (PPT), web/Markdown notes |
-| `"thesis"` | Body (`400`): `"Times New Roman", "SimSun", "Songti SC", "Noto Serif SC", serif`; Headings (`>= 600`, `.hdr`): `"Times New Roman", "Noto Serif SC", "STZhongsong", "Songti SC", "SimHei", serif` | `Consolas, "Cascadia Mono", "Courier New", "Microsoft YaHei", monospace` | Academic theses & university templates requiring 宋体 + Times New Roman without blurry SimSun faux-bold |
-
-- With `thesis`, ordinary labels, messages, secondary text and bit ranges use weight 400 (`SimSun` + `Times New Roman`). Non-monospace module names (600), table headers and emphasized values (700) use `.hdr` to prefer a separate heading face when installed. Code labels and bit ranges retain the monospace stack.
-- **Math Italic** (`math=True`): `"Times New Roman", Georgia, Cambria, serif; font-style: italic` — standalone mathematical scalar variables (`L`, `x`, `n`). Hardware signals and code identifiers (such as `clk`, `rst_n`, `idx`) use `mono=True`, not math italic.
-- **Matrix Scaffolding vs. Black Grid**: In `bw` matrices (`doc.matrix()`), gridlines (`BW_GRID = #a4a4a4`) and outer indices (`BW_MID = #666666`) are intentionally mid/light gray so inner numerical values pop forward; pass `border_color=BW_INK, label_color=BW_INK` if pure-black grid contrast is preferred.
-- **Adaptive Language Selection**:
-  - **Chinese report / textbook / slides**: Use concise Chinese for conceptual entities, section headers, states, and actions (`虚拟地址 [31:0]`, `物理地址`, `标记`, `索引`, `页内偏移`, `分支预测器`, `命中`, `回填`), while keeping genuine code/hardware identifiers, standard acronyms, registers, and signals in English monospace (`TLB`, `ALU`, `MUX`, `VA[31:16]`, `PPN[19:0]`, `tlb_tag`).
-  - **English paper / documentation**: Use concise idiomatic English consistently across all labels.
-  - Avoid cluttered bilingual labels (`虚拟地址 (Virtual Address)`) unless explicitly requested.
+- `sans` is the default. It prefers Microsoft YaHei or PingFang SC for Chinese. `slides` currently uses the same font stacks.
+- `thesis` prefers Times New Roman and SimSun for ordinary body text at weight 400. Non-monospace headings use a separate heading stack for heavier text. Module titles normally use 600, table headers and highlighted rows 700.
+- Code and bit indices may use a monospace stack such as Consolas under either profile. Actual faces depend on installed fonts. For mixed scripts, check the rendered widths.
+- Use `math=True` for italic scalar variables and `mono=True` for code identifiers or hardware signals where appropriate.
+- Use the document's language for concepts, actions and states. Preserve genuine identifiers, acronyms and register names. Avoid bilingual duplication unless requested.
 
 ---
 
-## 3. Spatial Rhythm & Geometric Clearances
+## 3. Spacing and connections
 
-- **Outer margin** around `14–24 px` around all content (avoid large empty white borders).
-- **Parallel bus channel spacing** around `16–20 px` between adjacent parallel wires (wider if a wire carries an inline label).
-- **Arrow straight lead-in** of 14–18 px is a useful starting point. Shorter bends trigger an advisory. Check the final arrow at its target size.
-- **Label-to-wire gap**: place labels `6–9 px` cleanly above horizontal wires or to the side of vertical wires; use `pill=True` whenever a label must sit over a gridline or tight crossing.
-- **Box inner padding** of about 10 px horizontally and 8 px vertically works well for spacious layouts. Compact tables may need less. Check padding visually. The audit estimates overflow.
-- **Graph/FSM boundary trim**: set `trim1 = r + 1.5` (start) and `trim2 = r + 2.5` (arrow tip end) so arrowheads stop cleanly on the outer perimeter without piercing the node ring.
-- **Arrow geometry**
-  - Use `stroke-linecap="butt"` and anchor markers near their wide base. The kit uses `refX="2.5"` on a 0–10 viewBox and retracts the line to compensate. Curved endpoints are approximate. Check tight bends visually. The audit flags protruding caps or narrow marker anchors with `[ARROW-CAP]`.
+- Leave margins appropriate to the content and space between parallel lines for any labels, bends and arrowheads. Check compact cells for descenders and long names.
+- Try moving a label or changing the route before adding a background. `pill=True` can keep a label legible over a grid or lifeline. Avoid hiding a signal, crossing, junction, activation or node boundary.
+- For circular nodes, pass centers to `edge()` and start with each node's radius as its own trim distance. Adjust for the stroke and check the actual arrow tip. For structural blocks, use contour anchors or ports.
+- A sharp bend with less than 14 drawing units of lead-in to the arrow tip can trigger an `ARROW-CRAMPED` warning, which fails `--strict`. A fallback head on a very short segment is an error.
+- For custom SVG markers, use a butt line cap and allow for the distance from the marker reference point to its tip. The kit already retracts the shaft. Inspect curved approaches visually.

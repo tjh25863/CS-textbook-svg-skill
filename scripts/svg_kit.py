@@ -251,6 +251,11 @@ def _monochrome(svg):
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 
 
+def _has_label(value):
+    """Zero is meaningful in technical labels. Only None and empty strings omit them."""
+    return value is not None and value != ""
+
+
 def _has_cjk(s):
     return bool(_CJK_RE.search(str(s)))
 
@@ -623,11 +628,19 @@ class SvgDoc:
         if s_poly is not None:
             tgt.append(_arrow_polygon_svg(*s_poly, sz_start, col))
 
-    def ortho_wire(self, pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False):
-        """Draw an orthogonal/polyline wire through a sequence of (x, y) waypoints."""
+    def ortho_wire(self, pts, kind="data", arrow=True, arrow_start=False, start_dot=False,
+                   sw=None, fg=False, *, strict=False):
+        """Join the supplied points in order. For automatic bends, call route_ortho first."""
+        pts = list(pts)
+        if len(pts) < 2:
+            raise ValueError("A wire needs at least two points")
+        if strict:
+            for a, b in zip(pts, pts[1:]):
+                if a[0] != b[0] and a[1] != b[1]:
+                    raise ValueError(f"Diagonal segment {a} to {b}. Add a bend or use route_ortho().")
         d = "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in pts)
         self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, fg=fg)
-        if start_dot and pts:
+        if start_dot:
             self.dot(pts[0][0], pts[0][1], kind=kind, r=2.8, tap=True)
 
     def dot(self, x, y, kind="data", r=3.0, tap=False):
@@ -721,9 +734,9 @@ class SvgDoc:
         }
         fill, stroke, tcol, rcol = tones.get(tone, tones["white"])
         self.rect(self.bg, x, y, w, h, fill=fill, stroke=stroke, sw=1.2, rx=rx, dash=dash, role="group")
-        if title:
+        if _has_label(title):
             self.txt(x + 12, y + 22, title, size=title_size, weight=self._module_weight, color=tcol)
-        if tag:
+        if _has_label(tag):
             self.txt(x + w - 12, y + 21, tag, size=tag_size, weight=self._label_weight, color=rcol, align="end", mono=not _has_cjk(tag))
 
     def panel_header(self, cx, y, title, size=14.5, color=None):
@@ -762,10 +775,11 @@ class SvgDoc:
         }
         fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
         title_size, sub_size, line_size = map(self._calib_size, (title_size, sub_size, line_size))
-        sub_mono = bool(sub) and not _has_cjk(sub)
+        has_sub = _has_label(sub)
+        sub_mono = has_sub and not _has_cjk(sub)
         if w is None:
             widths = [self.measure_text(title, title_size, self._module_weight, auto_scale=False)[0]]
-            if sub:
+            if has_sub:
                 widths.append(self.measure_text(sub, sub_size, self._label_weight, sub_mono, auto_scale=False)[0])
             for item in lines or ():
                 text = item[0] if isinstance(item, tuple) else item
@@ -774,11 +788,11 @@ class SvgDoc:
                               self._label_weight if mono else self._body_weight, mono, auto_scale=False)[0])
             w = math.ceil(max(widths) + 24)
         line_step = line_size + 5.5
-        content_h = title_size + (sub_size + 5.5 if sub else 0)
+        content_h = title_size + (sub_size + 5.5 if has_sub else 0)
         if lines:
             content_h += 8 + len(lines) * line_step
         if h is None:
-            h = max(44 if sub else 36, math.ceil(content_h + 12)) + (10 if clk else 0)
+            h = max(44 if has_sub else 36, math.ceil(content_h + 12)) + (10 if clk else 0)
         points = None
         if outline is not None:
             vertices = list(outline)
@@ -798,7 +812,7 @@ class SvgDoc:
         cx = x + w / 2.0
         usable_h = h - (10 if clk else 0)
         n_lines = len(lines) if lines else 0
-        if not sub and not lines:
+        if not has_sub and not lines:
             self.txt(cx, y + usable_h / 2.0 + title_size * 0.35, title, size=title_size, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
         else:
             # Center a title/subtitle pair even in compact headers. A fixed first
@@ -806,7 +820,7 @@ class SvgDoc:
             baseline = (usable_h - content_h) / 2.0 + title_size * 0.84
             cur_y = y + (max(18, baseline) if n_lines else baseline)
             self.txt(cx, cur_y, title, size=title_size, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
-            if sub:
+            if has_sub:
                 cur_y += sub_size + 5.5
                 scol = PAPER if kind == "bw_inv" else MUTED
                 self.txt(cx, cur_y, sub, size=sub_size, weight=self._label_weight, color=scol, align="middle", mono=sub_mono, auto_scale=False)
@@ -974,7 +988,7 @@ class SvgDoc:
     def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12, bit_size=11.5, mono=None):
         """Proportional bit-field / packet-header / instruction-format strip.
 
-        fields: list of (width, bit_range_str, field_name[, value_str[, fill_color]])
+        fields: list of (width, bit_range, field_name[, value[, fill_color]])
         """
         cx = x
         spans = []
@@ -986,10 +1000,10 @@ class SvgDoc:
             val = item[3] if len(item) > 3 else ""
             fl = item[4] if len(item) > 4 else PAPER
             self.rect(self.nodes, cx, y, fw, h, fill=fl, stroke=INK, sw=1.5, role="box")
-            if bits_s:
+            if _has_label(bits_s):
                 self.txt(cx + fw / 2.0, y + bit_y_offset, bits_s, size=b_sz, weight=self._label_weight, color=MUTED, align="middle", mono=True, auto_scale=False)
             n_mono = (not _has_cjk(name)) if mono is None else mono
-            if val:
+            if _has_label(val):
                 v_mono = (not _has_cjk(val)) if mono is None else mono
                 self.txt(cx + fw / 2.0, y + h * 0.42, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
                 self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=BLUE, align="middle", mono=v_mono, auto_scale=False)
@@ -1008,7 +1022,7 @@ class SvgDoc:
             pts = f"{x:.1f},{y:.1f} {x+w-tip:.1f},{y:.1f} {x+w:.1f},{y+h/2:.1f} {x+w-tip:.1f},{y+h:.1f} {x:.1f},{y+h:.1f} {x+tip:.1f},{y+h/2:.1f}"
             cx = x + w / 2.0 + tip * 0.12
         self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
-        if sub:
+        if _has_label(sub):
             self.txt(cx, y + h * 0.43, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
             self.txt(cx, y + h * 0.78, sub, size=s_sz, weight=self._label_weight, color=scol, align="middle", mono=not _has_cjk(sub), auto_scale=False)
         else:
@@ -1075,7 +1089,7 @@ class SvgDoc:
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.8, role="node")
         if double:
             self.circle(self.nodes, cx, cy, r - 4.5, fill="none", stroke=stroke, sw=1.2, role="node_inner")
-        if label:
+        if _has_label(label):
             self.txt(cx, cy - l_sz * 0.25, code, size=c_sz, weight=700, color=ccol, align="middle", mono=not _has_cjk(code), auto_scale=False)
             self.txt(cx, cy + l_sz * 1.15, label, size=l_sz, weight=self._label_weight, color=TEXT, align="middle", auto_scale=False)
         else:
@@ -1102,7 +1116,7 @@ class SvgDoc:
         x, y = cx - w / 2.0, cy - h / 2.0
         use_fill = f"url(#{hatch})" if hatch else fill
         self.rect(self.nodes, x, y, w, h, fill=use_fill, stroke=stroke, sw=1.35, dash="4 2.5" if dashed else None, role="box")
-        sz = self._calib_size(11.5 if len(label) >= 5 else 12.5)
+        sz = self._calib_size(11.5 if len(str(label)) >= 5 else 12.5)
         self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=txt_color, align="middle", mono=not _has_cjk(label), auto_scale=False)
         return anchors(x, y, w, h, include_box=True)
 
@@ -1138,12 +1152,12 @@ class SvgDoc:
             for idx, (fy, lbl) in enumerate(fields):
                 result[f"in{idx+1}"] = (x, fy)
                 result[f"out{idx+1}"] = (x+w, fy)
-                lines = (lbl,) if isinstance(lbl, str) else lbl
+                lines = lbl if isinstance(lbl, (list, tuple)) else (lbl,)
                 top_b = fy - (len(lines) - 1) * (f_sz * 0.56)
                 if idx > 0:
                     self.line(self.nodes, x + 3, top_b - f_sz - 2, x + w - 3, top_b - f_sz - 2, stroke=BORDER, sw=0.9, role="divider")
                 for li, line_s in enumerate(lines):
-                    if line_s:
+                    if _has_label(line_s):
                         self.txt(x + w / 2.0, top_b + li * (f_sz + 2.5), line_s, size=f_sz, weight=self._label_weight, color=TEXT, align="middle", mono=not _has_cjk(line_s), auto_scale=False)
         self.clk_tick(x + w / 2.0, y + h, size=5.5)
         return result
@@ -1176,7 +1190,7 @@ class SvgDoc:
                     self.txt(pos, y + sz + 3, lbl, size=sz, weight=600, color=port_color, align="middle", mono=True, auto_scale=False)
                 else:
                     self.txt(pos, y + h - 5, lbl, size=sz, weight=600, color=port_color, align="middle", mono=True, auto_scale=False)
-        if title:
+        if _has_label(title):
             t_sz = self._calib_size(12)
             if title_in or orient in ("down", "up"):
                 tx = x + w * (0.64 if orient == "right" else (0.36 if orient == "left" else 0.5))
@@ -1194,7 +1208,7 @@ class SvgDoc:
                (x,ny2), (nx,y+h/2), (x,ny1)]
         self.poly(self.nodes, pts, fill=fill, stroke=INK, sw=1.7, role="box")
         cx = x + w * 0.58
-        if sub:
+        if _has_label(sub):
             t_sz, s_sz = self._calib_size(14), self._calib_size(12)
             self.txt(cx, y + h / 2.0 - 2, title, size=t_sz, weight=self._module_weight, color=INK, align="middle", mono=not _has_cjk(title), auto_scale=False)
             self.txt(cx, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", auto_scale=False)
@@ -1207,7 +1221,7 @@ class SvgDoc:
         ins = min(8, h * 0.15)
         pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
         self.poly(self.nodes, pts, fill=PAPER, stroke=INK, sw=1.65, role="box")
-        if sub:
+        if _has_label(sub):
             l_sz, s_sz = self._calib_size(16), self._calib_size(11.5)
             self.txt(x + w * 0.52, y + h / 2.0 - 1, label, size=l_sz, weight=700, color=INK, align="middle", mono=True, auto_scale=False)
             self.txt(x + w * 0.52, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", mono=not _has_cjk(sub), auto_scale=False)
@@ -1245,7 +1259,7 @@ class SvgDoc:
         """Size the default header for calibrated text. Honor explicit dimensions."""
         if box_w is None:
             widths = [self.measure_text(title, 13, self._module_weight)[0]]
-            if sub:
+            if _has_label(sub):
                 widths.append(self.measure_text(sub, 11.5, self._label_weight, not _has_cjk(sub))[0])
             box_w = math.ceil(max(widths) + 24)
         header = self.block(cx - box_w / 2.0, top_y, box_w, box_h, title,
@@ -1288,7 +1302,7 @@ class SvgDoc:
                    for a,b,t,bottom in self._activations):
                 raise ValueError(f"Intermediate activation blocks {label!r} at y={y:g}. Set its time manually.")
             cx = None
-            if label:
+            if _has_label(label):
                 # Use the measured caption baseline and keep both ends clear of bars.
                 cx, _ = label_position([(left, y), (right, y)], width, up+down,
                                        bars+reserved, gap=6, above_only=True)
@@ -1309,7 +1323,7 @@ class SvgDoc:
                      color=WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0],
                      align="middle", mono=mono, pill=pill)
         width = 0
-        if label:
+        if _has_label(label):
             # Freeze text metrics now, even if export happens outside font_metrics().
             width, ascent, descent = self.measure_text(label, size, style["weight"], mono)
             style["_metrics"] = (width, ascent, descent, self._measure is not None)
@@ -1336,7 +1350,7 @@ class SvgDoc:
                 if (x2-x1) * (1 if forward else -1) <= 0:
                     raise ValueError(f"No space between activation bars for message {label!r} at y={y}")
             self.wire(f"M{x1:.1f} {y:.1f} L{x2:.1f} {y2:.1f}", kind=kind, arrow=arrow, layer=wires)
-            if label:
+            if _has_label(label):
                 # Keep a horizontal caption clear of the sloping line across its full width.
                 cx = (x1+x2)/2 if label_x is None else label_x
                 slope = (y2-y)/(x2-x1)
@@ -1359,7 +1373,7 @@ class SvgDoc:
         t_sz, s_sz = self._calib_size(title_size), self._calib_size(sub_size)
         pts = f"{cx:.1f},{cy-h/2:.1f} {cx+w/2:.1f},{cy:.1f} {cx:.1f},{cy+h/2:.1f} {cx-w/2:.1f},{cy:.1f}"
         self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")
-        if sub:
+        if _has_label(sub):
             self.txt(cx, cy - 2, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", auto_scale=False)
             self.txt(cx, cy + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", mono=not _has_cjk(sub), auto_scale=False)
         else:

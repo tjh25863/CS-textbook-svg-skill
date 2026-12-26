@@ -61,7 +61,7 @@ Import these optional functions from `svg_kit`. They return coordinates without 
 
 ### Routing, Edges & Arrows
 - `doc.wire(d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None)` — `d` accepts absolute and relative `M/L/H/V/Q/T/C/S/A` commands. Use open paths for arrows. Arcs are approximated by cubic segments. Curved tips use explicit triangles. Use `Z` only without arrows.
-- `doc.ortho_wire(pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False)` — `pts`: `[(x, y), ...]`
+- `doc.ortho_wire(pts, kind="data", arrow=True, arrow_start=False, start_dot=False, sw=None, fg=False, *, strict=False)` joins the supplied `(x, y)` points in order, including diagonals. Use `route_ortho` to find bends or supply them yourself. Set `strict=True` to reject diagonal segments before drawing. This argument is independent of the CLI's `--strict`. `start_dot=True` draws a source tap. For a three-way junction use `doc.dot()`.
 - `doc.dot(x, y, kind="data", r=3.0, tap=False)` — `tap=True` marks a forwarding source tap (`tap-dot`) rather than a junction of three or more branches (`dot`)
 - `doc.edge(p1, p2, kind="bw", arrow=True, arrow_start=False, trim1=0.0, trim2=0.0, bend=0.0, sw=None, dash=None, fg=False, label=None, label_offset=(0, 0), label_size=12, label_color=None, label_weight=None, label_mono=False, label_math=False, label_pill=False)`
 - `doc.self_loop(cx, cy, r, angle_deg=90, spread_deg=26, loop_size=46, kind="data", arrow=True, sw=None, label=None, label_gap=16, label_size=12, label_color=None, label_mono=True)`
@@ -78,8 +78,8 @@ Import these optional functions from `svg_kit`. They return coordinates without 
 - `doc.table_block(x, y, cols, rows, hdr_h=28, row_h=30, header_fill=HDR_DARK, header_text=None, highlight_rows=None, hdr_size=12, cell_size=12, mono=None, grid_color=TEXT)` — `cols`: `[(width, hdr)]`. `header_fill` accepts dark charcoal (`HDR_DARK #3f3f46`, `TEXT #262626`, `INK #111111`) or light gray (`HDR_BG #e5e7eb`); `header_text=None` auto-selects white on dark fills and `INK` on light fills. `mono=None` uses monospace for ASCII cells and body font for CJK cells. `highlight_rows` maps each selected row to `(bg, fg)` (e.g., `(BLUE_TINT, BLUE)` or `(BLUE_SOFT, BLUE)`), using bold weight 700 automatically. A column width of `None` fits the header and cells; `hdr_h=None` and `row_h=None` use calibrated font sizes. Returns a dict with `x`, `y`, `w`, `h`, `left`, `right`, `top`, `bottom`, `row_cys` and `col_xs`.
 - `doc.matrix(x, y, cell_size, row_labels, col_labels, values, shade_pred=None, shade_fill=BW_SOFT, border_color=BW_GRID, label_color=BW_MID, text_size=13, label_size=13)` → returns a dict with `x`, `y`, `w`, `h` and `left`, `right`, `top`, `bottom`
 - `doc.array_strip(x, y, cell_w, cell_h, values, indices=None, highlight=None, rx=0, gap=0, val_size=14, idx_size=12)` — `highlight`: `{idx: "inv"|"soft"|"blue"|"red"|"green"|"cyan"|"amber"|(fill,stroke,fg,bold)}` → **returns** `[cx_0, cx_1, ...]`
-- `doc.bit_row(x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12, bit_size=11.5, mono=None)` — `fields`: `[(w, bits_str, name[, val[, fill]])]` (`mono=None` keeps bit ranges monospace and uses body font for CJK field names) → **returns** `[(x1, x2), ...]`
-- `doc.chevron(x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, ...)`
+- `doc.bit_row(x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12, bit_size=11.5, mono=None)` — `fields`: `[(w, bits, name[, val[, fill]])]`. Widths are drawing units. Numeric zero is shown in both indices and values. Use `None` or `""` to omit either. `mono=None` keeps bit ranges monospace and uses body font for CJK field names. Returns `[(x1, x2), ...]`.
+- `doc.chevron(x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, tcol=INK, scol=MUTED, sw=1.4, title_size=12.5, sub_size=11.5)`
 - `doc.span_bracket(x1, x2, y, label, above=True, color=INK, size=12, mono=False, sw=1.5)`
 - `doc.break_mark(cx, y_top, y_bot, fill=PAPER, stroke=INK)` / `doc.break_mark_v(cy, x_left, x_right, fill=PAPER, stroke=INK)`
 
@@ -102,13 +102,15 @@ Import these optional functions from `svg_kit`. They return coordinates without 
 - `doc.time_grid(x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label="时钟周期", axis_y=18)`
 - `doc.stage_box(cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=INK, dashed=False, hatch=None)` → returns `x, y, w, h` and edge centers `left`, `right`, `top`, `bottom`
 - `doc.split_cell(cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32)` — `shade`: `"none"|"left"|"right"` → returns `x, y, w, h` and edge centers `left`, `right`, `top`, `bottom`
-- `doc.pipe_reg(x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5, header_fill=HDR_DARK, header_text=None)`
-- `doc.mux(x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5, port_color=MUTED)`
+- `doc.pipe_reg(x, y, w, h, name, fields=None, hdr_size=12, field_size=11.5, header_fill=HDR_DARK, header_text=None)` accepts `fields` as `(absolute_y, label)` pairs. A list or tuple of lines makes a multiline label. Each y also sets the corresponding `in1`/`out1`, `in2`/`out2`, … port height.
+- `doc.mux(x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5, port_color=MUTED)` accepts `inputs` as `(position, label)` pairs in port order. Position is an absolute y coordinate for `right` or `left` and an absolute x coordinate for `up` or `down`. Keep positions within the input edge.
 - `doc.alu(x, y, w, h, title="ALU", sub=None, fill=PAPER)`
 - `doc.adder(x, y, w, h, label="+", sub=None)` / `doc.cmp_circle(cx, cy, r=18, sym="==", kind="hw")` / `doc.and_gate(x, y, w=38, h=36, kind="hw")` / `doc.clk_tick(cx, by, size=5.5, stroke=INK)`
 - `doc.legend_bar(items, y=18, right_x=None, show_cross=False, *, cross_label="无点交叉 / 实心相连")` — `items` accepts `(wire_kind, label)` pairs. Set `cross_label` and `time_grid(axis_label=...)` in the figure’s language.
 
 ### Low-Level Primitives (pass explicit layer: `doc.bg`, `doc.grid`, `doc.wires`, `doc.nodes`, `doc.fg_wires`, `doc.junctions`, `doc.texts`)
+Use `role="box"` for node rectangles and polygons, `role="node"` for circles, `role="group"` for outer containers and `role="wire-data"` for hand-drawn data lines or paths. Layer membership alone does not assign a role. Prefer `doc.wire` for arrows so the kit records the tip and triangle.
+
 - `doc.rect(layer, x, y, w, h, fill=PAPER, stroke=INK, sw=1.5, rx=0, dash=None, role=None, opacity=None)`
 - `doc.poly(layer, pts, fill=PAPER, stroke=INK, sw=1.5, dash=None, role=None, join="round")`
 - `doc.path(layer, d, fill="none", stroke=INK, sw=1.5, dash=None, role=None)`
@@ -129,7 +131,7 @@ python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 - `check.py` checks the final SVG after any fit. Exit 0 means PASS, 1 means failure, and 2 means PARTIAL for unavailable rendering or conflicting export requests. Invalid arguments also exit 2. Explicit `--skip-render` alone requests a static check.
 - Static checks follow nested groups, SVG transform attributes, inherited font sizes, inline absolute lengths and common physical units. Browser checks measure shaped text in the root viewBox. Inspect complex CSS, relative units, positioned spans and reused symbols separately.
 - For direct SVG, tag wires with `data-role="wire-data"` on a path, line or polyline. Use `box` on block rectangles and polygons, `group` on outer container/domain panels (so entering wires do not trigger `[WIRE-NODE]`), `node` on circles, `dot` for junctions with three or more connected branches and `tap-dot` for forwarding source taps. Untagged geometry has limited coverage.
-- `--strict` promotes warnings to failures. Editorial notes never fail a check. Run the regression suite from the skill root with `python -m unittest discover -s tests`. Set `SVG_BROWSER_TESTS=1` for browser verification and `SVG_TEX_TESTS=1` for local LaTeX tests.
+- `--strict` promotes warnings to failures. Review notes never fail a check. Even a strict pass cannot confirm intended destinations, label ownership, untagged geometry or technical correctness. Run the regression suite from the skill root with `python -m unittest discover -s tests`. Set `SVG_BROWSER_TESTS=1` for browser verification and `SVG_TEX_TESTS=1` for local LaTeX tests.
 
 ### Individual Tools
 - `audit_svg.py fig.svg [...] [--min-pt 6.0] [--strict]`
@@ -137,7 +139,7 @@ python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 
 ### `audit_svg.py` Checks
 
-Formulas participate in label checks as single groups. Static checks skip elements and groups with zero numeric or percentage opacity, including inline styles. Geometry checks approximate curves and do not include every stroke, marker or filter effect. Both passes check partial label overlap and painted masks using kit roles. Masks with at least 85% opacity may cover earlier grid lines and lifelines. Arrowhead geometry comes from `data-marker-points` or explicit kit triangles. Check custom markers and ambiguous label ownership visually.
+Formulas participate in label checks as single groups. Static checks skip elements and groups with zero numeric or percentage opacity, including inline styles. Geometry checks approximate curves and do not include every stroke, marker or filter effect. Both passes check partial label overlap and painted masks using kit roles. For masks with at least 85% opacity, keep signal wires clear. The static audit checks shaft coverage in paint order and ignores `wire-grid` guides and lifelines. Arrowhead geometry comes from `data-marker-points` or explicit kit triangles. Check custom markers and ambiguous label ownership visually.
 
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
@@ -145,6 +147,10 @@ Formulas participate in label checks as single groups. Static checks skip elemen
 | `[TXT-NODE]` | Error | An outside label crosses a node outline or text overlaps an activation |
 | `[PILL-NODE]` | Error | A mask hides a previously drawn node outline or activation |
 | `[PILL-ARROW]` | Error | A mask covers part of an earlier arrowhead |
+| `[PILL-WIRE]` | Warning | A later mask covers a signal wire. Check whether it obscures the connection |
+| `[ARROW-GAP]` | Note | A node appears just ahead of an arrow tip. Check the intended destination |
+| `[TAP-SOURCE]` | Note | A source tap has no nearby node or second wire |
+| `[UNTAGGED]` | Note | A wire crosses an untagged stroked rectangle or polygon. Check the intended role |
 | `[TXT-EDGE]` | Warning | An interior label has less than 1.5 units of clearance from a rectangular border |
 | `[WIRE-GAP]` | Warning | A parallel wire runs 2 to under 4 units from a rectangular border for more than 8 units |
 | `[WIRE-TXT]` | Error | Wire or arrowhead tip crosses un-pilled text |

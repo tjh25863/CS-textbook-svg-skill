@@ -145,6 +145,29 @@ class ComponentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             label_position(line, 180, 12)
 
+    def test_zero_labels_and_omitted_fields(self):
+        doc = SvgDoc(500, 320)
+        doc.bit_row(20, 40, 48, [(80, 0, "V", 0), (80, "1", "D", "0"),
+                                (80, None, "A", None), (80, "", "B", "")])
+        def labels():
+            return [el.text for el in ET.fromstring(doc.to_svg()).findall("{*}text")]
+        self.assertEqual(labels(), ["0", "V", "0", "1", "D", "0", "A", "B"])
+        doc.seq_msg(20, 180, 160, 0)
+        doc.seq_flow([(20, 180, 0)], top=190)
+        doc.pipe_reg(240, 120, 80, 120, "R", fields=[(180, 0)])
+        doc.stage_box(400, 180, 0)
+        doc.fsm_node(400, 250, 30, "S", label=0)
+        self.assertEqual(labels().count("0"), 8)
+
+    def test_optional_orthogonal_validation(self):
+        doc = SvgDoc()
+        with self.assertRaisesRegex(ValueError, "Diagonal segment"):
+            doc.ortho_wire([(30,30), (90,30), (130,60)], start_dot=True, strict=True)
+        self.assertFalse(doc.wires or doc.junctions)
+        doc.ortho_wire(route_ortho((30,30), (130,60)), strict=True)
+        doc.ortho_wire([(30,30), (130,60)])
+        self.assertEqual(len(doc.wires), 2)
+
     def test_legend_and_highlight(self):
         doc = SvgDoc(font_profile="thesis")
         doc.legend_bar([],show_cross=True,cross_label="Cross / Join")
@@ -350,6 +373,46 @@ class AuditTests(unittest.TestCase):
                 self.assertIn("ARROW-OVERLAP", str(errors))
             else:
                 self.assertFalse(errors)
+
+    def test_mask_on_wire_warns_only_in_paint_order(self):
+        doc = SvgDoc(340,160)
+        doc.wire("M20 80H300")
+        doc.txt(150,85,"数据",align="middle",pill=True)
+        doc.save(self.svg)
+        errors, warnings, *_ = audit_svg(self.svg)
+        self.assertFalse(errors)
+        self.assertIn("PILL-WIRE", str(warnings))
+        self.assertEqual(self.check()[0], 1)
+        mask = '<rect x="40" y="40" width="50" height="16" fill="white" data-role="pill"/>'
+        wire = '<path d="M20 50H140" data-role="wire-data" data-tip-end="146,50"/>'
+        for body in (mask+wire, wire.replace("wire-data","wire-grid")+mask,
+                     wire+mask.replace("white","none"), wire+mask.replace('y="40"', 'y="50"')):
+            self.assertEqual(self.write(body)[:2], ([], []))
+        rotated = '<g transform="rotate(20 60 50)">'+wire+mask+'</g>'
+        self.assertIn("PILL-WIRE", str(self.write(rotated)[1]))
+
+    def test_connection_hints_are_nonblocking(self):
+        doc = SvgDoc(440,260)
+        doc.block(300,30,100,60,"B")
+        doc.wire("M50 60H287")
+        doc.rect(doc.nodes,90,105,100,50)
+        doc.wire("M20 130H280")
+        doc.ortho_wire([(40,210),(240,210)], start_dot=True)
+        doc.save(self.svg)
+        status, log = self.check()
+        self.assertEqual(status, 0)
+        for code in (b"ARROW-GAP", b"TAP-SOURCE", b"UNTAGGED"):
+            self.assertIn(code, log)
+        self.assertIn(b"warns=0, notes=3", log)
+
+    def test_expected_endpoints_and_tap(self):
+        doc = SvgDoc(440,260)
+        doc.block(300,30,100,60,"B")
+        doc.wire("M50 60H300")
+        doc.ortho_wire([(100,60),(100,190)], start_dot=True)
+        doc.domain_panel(150,20,260,180)
+        doc.save(self.svg)
+        self.assertEqual(audit_svg(self.svg)[:2], ([], []))
 
     def test_tight_clearance_is_warning(self):
         errors, warnings, *_ = self.write(

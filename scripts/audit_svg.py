@@ -26,6 +26,10 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  22. [TXT-EDGE]      Tight clearance between text and a rectangular border
  23. [WIRE-GAP]      Parallel wire very close to a rectangular border
  24. [ARROW-OVERLAP] Arrowhead triangles obscure one another
+ 25. [PILL-WIRE]     An opaque mask covers part of a signal wire (warning)
+ 26. [ARROW-GAP]     An arrow may stop short of a nearby node (note)
+ 27. [TAP-SOURCE]    A tap lacks a nearby node or second wire (note)
+ 28. [UNTAGGED]      Wire crosses an unclassified shape (note)
 
 Usage:
   python audit_svg.py path/to/fig.svg [more.svg ...] [--min-pt 6.0] [--strict]
@@ -318,6 +322,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     wires = []
     rect_boxes = []
     backgrounds = []
+    untagged = []
     rect_nodes = []
     circle_nodes = []
     texts = []
@@ -504,6 +509,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             if check_prose and role != "formula" and not {"math", "mono"}.intersection(el.get("class", "").split()):
                 prose_candidates.append(texts[-1])
 
+        if tag in ("rect", "polygon") and not role and el.get("stroke") not in (None, "none"):
+            untagged.append((bounds(pts), pts))
+
         # Keep paint order separate from the rectangular overflow and spacing checks.
         if (tag in ("rect", "polygon") and role in ("", "box", "table_hdr", "activation")
                 and el.get("fill") not in (None, "none", "transparent")
@@ -524,7 +532,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 is_first = sp_i == 0
                 if has_end and is_last:
                     tx, ty = tip_end if tip_end else (ex, ey)
-                    arrow_tips.append((tx, ty, w_i, role))
+                    arrow_tips.append((tx, ty, w_i, role, sp[-1][:2]))
                     if len(sp) >= 2:
                         p_seg, l_seg = sp[-2], sp[-1]
                         pl = math.hypot(p_seg[2] - p_seg[0], p_seg[3] - p_seg[1])
@@ -541,7 +549,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                                     )
                 if has_start and is_first:
                     tx, ty = tip_start if tip_start else (sx, sy)
-                    arrow_tips.append((tx, ty, w_i, role))
+                    arrow_tips.append((tx, ty, w_i, role, sp[0][2:]))
                     if len(sp) >= 2:
                         f_seg, n_seg = sp[0], sp[1]
                         fl = math.hypot(f_seg[2] - f_seg[0], f_seg[3] - f_seg[1])
@@ -594,7 +602,24 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                     and overlaps(text_quads[texts[i][6]], text_quads[texts[j][6]], 1.8)):
                 errors.append(f"  [TXT-TXT] '{texts[i][4]}' <-> '{texts[j][4]}'")
 
-    # 2. Wire or arrowhead crossing Text (skip if covered by white pill)
+    # 2. A mask can protect text yet hide an unrelated connection. Check actual
+    # shaft segments only, leaving the arrowhead triangles to PILL-ARROW.
+    for order, _, region in masks:
+        box = bounds(region)
+        for w_i, role, subpaths, *_ in wires:
+            if wire_order[w_i] >= order:
+                continue
+            if any(seg_intersects_rect(*seg, *box) and _hits_outline(region, (seg[:2], seg[2:]), .5)
+                   for path in subpaths for seg in path):
+                warnings.append(f"  [PILL-WIRE] Mask @({box[0]:g},{box[1]:g}) covers {role}")
+
+    for box, shape in untagged:
+        if any(clip_seg_rect(x,y,u,v,*box) > 4 and crosses_polygon(x,y,u,v,shape)
+               for _, _, _, _, x, y, u, v in flat_segs):
+            warnings.append(f"  [UNTAGGED] Wire crosses shape @({box[0]:g},{box[1]:g}). "
+                            "Check its role: box for nodes, group for containers.")
+
+    # A mask painted over a wire can still keep the text legible.
     for w_i, role, subpaths, _, _, tip_end, tip_start in wires:
         segs = [s for sp in subpaths for s in sp]
         if tip_end and subpaths and subpaths[-1]:
@@ -682,7 +707,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                     f"{r2} ({bx1:.0f},{by1:.0f})->({bx2:.0f},{by2:.0f}) (ov={ov:.0f}px)"
                 )
 
-    for tx, ty, tw_i, trole in arrow_tips:
+    for tx, ty, tw_i, trole, _ in arrow_tips:
         check_canvas(f"{trole} tip", (tx, ty, 0, 0))
         # The retracted shaft may stop outside a node even when its tip enters it.
         for x, y, w, h, kind, pts in rect_nodes:
@@ -721,7 +746,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                     rays.add(quantize_angle(x1 - x2, y1 - y2))
         if len(rays) < 3:
             errors.append(f"  [DOT-BAD] dot @({cx:.0f},{cy:.0f}) has only {len(rays)} outgoing wire rays")
-        for ax, ay, _, ar in arrow_tips:
+        for ax, ay, _, ar, _ in arrow_tips:
             if math.hypot(cx - ax, cy - ay) <= 4.5:
                 errors.append(f"  [DOT-BAD] dot @({cx:.0f},{cy:.0f}) overlaps arrowhead of {ar}")
         for rx, ry, rw, rh, nk, pts in rect_nodes:
@@ -747,6 +772,23 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             if math.hypot(px - cx, py - cy) <= r + tol:
                 return True
         return False
+
+    # Near misses are review hints. Outputs and sequence arrows can legitimately
+    # end in free space, and taps need not be three-way junctions.
+    for tx, ty, _, role, (x, y) in arrow_tips:
+        span = math.hypot(tx-x, ty-y)
+        if span < 1e-6 or near_any_node(tx, ty, tol=3) or has_dot_near(tx, ty):
+            continue
+        dx, dy = (tx-x)/span, (ty-y)/span
+        if any(near_any_node(tx+d*dx, ty+d*dy, tol=0) for d in (4, 8, 12, 16)):
+            warnings.append(f"  [ARROW-GAP] Check {role} tip @({tx:g},{ty:g}) near a node ahead.")
+    for cx, cy in tap_dots:
+        if near_any_node(cx, cy, tol=3):
+            continue
+        attached = {i for i, _, _, _, x, y, u, v in flat_segs
+                    if pt_to_seg_dist_and_t(cx, cy, x, y, u, v)[0] <= 2.4}
+        if len(attached) < 2:
+            warnings.append(f"  [TAP-SOURCE] Check source of tap @({cx:g},{cy:g}).")
 
     reported_t = set()
     for px, py, w_i, sp_i, role, has_arr, wire_has_any_arr in open_ends:
@@ -825,11 +867,14 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     return errors, warnings, min_pt_seen, mm
 
 
+NOTE_PREFIXES = ("[PROSE-WARN]", "[TEXT-", "[ARROW-GAP]", "[TAP-SOURCE]", "[UNTAGGED]")
+
+
 def audit_many(paths, min_print_pt=DEFAULT_MIN_PT, strict=False):
     total_err = 0
     for p in paths:
         errs, warns, min_pt, mm = audit_svg(p, min_print_pt=min_print_pt)
-        notes = [w for w in warns if w.lstrip().startswith(("[PROSE-WARN]", "[TEXT-"))]
+        notes = [w for w in warns if w.lstrip().startswith(NOTE_PREFIXES)]
         warns = [w for w in warns if w not in notes]
         n_fail = len(errs) + (len(warns) if strict else 0)
         total_err += n_fail
@@ -849,7 +894,7 @@ def main():
     ap = argparse.ArgumentParser(description="Audit textbook SVG diagrams for geometry and legibility.")
     ap.add_argument("files", nargs="+", help="One or more .svg file paths")
     ap.add_argument("--min-pt", type=float, default=DEFAULT_MIN_PT, help="Minimum label size in pt at placement width (default: %(default)s)")
-    ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding editorial notes")
+    ap.add_argument("--strict", action="store_true", help="Fail on warnings, excluding review notes")
     args = ap.parse_args()
     try:
         total = audit_many([Path(f) for f in args.files], min_print_pt=args.min_pt, strict=args.strict)
