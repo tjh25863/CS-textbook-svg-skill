@@ -35,11 +35,15 @@ The existing [pipeline preview](../assets/pipeline-hazard.png) and [drawing scri
 
 ## 5. System architecture and data paths
 
-Organize components around the operation or data path readers should trace. Distinguish hierarchy from connectivity through containment and ports. Give long feedback paths their own lanes when they compete with the main flow. Include register boundaries, stage markers or domain panels only when they clarify how the system works.
+Organize components around the operation readers should trace. Use containment for hierarchy and ports for connectivity. Keep independent signals separate or label a bundle clearly. A junction dot implies a shared connection. Match each signal's style to its role along the whole path.
+
+In the [CPU overview](../assets/demo-cpu-datapath.png), the main path runs left to right. Long feedback paths have separate lanes above and below it. The [script](../examples/demo_cpu_datapath.py) targets a wide 400 mm figure. For a narrower page, regroup the stages, simplify secondary signals or expand a dense region separately as needed.
 
 ## 6. Memory layouts, bit fields and protocol frames
 
-Preserve ordering, field boundaries and address direction. Use proportional widths when comparing sizes matters. If the range is too large, indicate a break or expand a selected region. A bracket can identify a length or checksum scope without an explanatory box.
+Preserve ordering, field boundaries and address direction. Use proportional widths when comparing sizes matters. Mark compressed ranges with a break. For a detail view, connect guides to the exact region being enlarged. When labels need to move, keep ticks at the true boundaries and use short leaders.
+
+The [disk and inode layout](../assets/demo-disk-inode-layout.png) follows one selection across scales. Its [script](../examples/demo_disk_inode_layout.py) uses schematic widths for disk regions, equal slots within a block and proportional byte widths within the inode. The bracket groups direct addresses without extra prose.
 
 ## 7. Arrays, matrices and algorithm traces
 

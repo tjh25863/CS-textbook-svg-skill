@@ -98,11 +98,27 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 更多效果图
 
-以下两张图来自「合意 Accord」课程设计，展示代码补全中的上下文检索与生成过程。可运行的示例见 [黑白算法图](examples/demo_bw_graph.py)、[TLB 地址转换图](examples/demo_color_arch.py) 和 [流水线前递时空图](examples/demo_semantic_pipeline.py)。
+以下示例涵盖系统架构、存储布局与算法/模型流程。可运行的示例脚本见 [黑白算法图](examples/demo_bw_graph.py)、[TLB 地址转换图](examples/demo_color_arch.py)、[流水线前递时空图](examples/demo_semantic_pipeline.py)、[五级流水线 CPU 总体结构图](examples/demo_cpu_datapath.py) 和 [虚拟磁盘与 Inode 布局图](examples/demo_disk_inode_layout.py)。
+
+### 五级流水线 CPU 总体结构与片上外设
+
+用黑色实线画正向数据与地址通路、蓝色虚线画控制与冒险阻塞信号、红色点划线画前递/写回/分支重定向反馈。左栏展示 IF–WB 五级流水线与同步哈佛存储，右栏以浅灰侧栏收拢时钟同步、MMIO 外设与提交观测口。
+
+![ARMv8-A A32 五级流水线 CPU 总体结构与片上外设，展示五级数据通路、前递与冒险控制、分支预测器及 MMIO 接口](assets/demo-cpu-datapath.png)
+
+[查看五级流水线 CPU 生成脚本](examples/demo_cpu_datapath.py)
+
+### 虚拟磁盘物理布局与 Inode 存储结构
+
+从 16 MiB 虚拟磁盘的 Inode 表中选出块 #4，再从 8 个槽位中选出 Inode #12。下方按字节比例展开 128 B 的 `ufs_dinode_t` 结构体，再放大其中的 `i_addr[0..12]` 混合索引数组。图中采用论文风格字体（`font_profile="thesis"`）。
+
+![虚拟磁盘物理布局与 Inode 存储结构四级逐层放大示意图](assets/demo-disk-inode-layout.png)
+
+[查看磁盘与 Inode 布局生成脚本](examples/demo_disk_inode_layout.py)
 
 ### 补全上下文的检索与筛选
 
-滑动窗口每次读取 24 行源码，向前移动 18 行。图中的灰色区域标出相邻片段重叠的 6 行。系统根据查询词为片段评分，排序去重后选取最多 5 段作为补全上下文。
+以下两张图来自「合意 Accord」课程设计。滑动窗口每次读取 24 行源码，向前移动 18 行。图中的灰色区域标出相邻片段重叠的 6 行。系统根据查询词为片段评分，排序去重后选取最多 5 段作为补全上下文。
 
 ![从直接依赖和已打开的同语言文件中筛选候选源码，分段评分后保留不超过 2500 个字符的补全上下文](assets/accord-context-retrieval.png)
 
@@ -122,7 +138,9 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 默认优先使用内置配色（`color`），用中性色画主体，蓝色突出重点或控制路径，红色标记反馈或异常。追踪多条依赖关系时，可按需选用绿、青、琥珀色（`semantic`）。这些颜色由绘图脚本显式指定，单独切换到 `semantic` 不会自动着色。指定黑白风格时使用 `bw`。
 
-图中配色较少时（如黑、蓝、红），重点模块默认用**经典蓝搭配极浅蓝底**。表格选中行可用稍深的浅蓝底，让读者一眼找到目标。其他场景按画面需要选择，若多种颜色同时强调不同关系，可用 `SvgDoc(blue="balanced")` 切换到更柔和的**协调蓝**。同系列插图通常沿用同一种蓝色。
+配色较少时（如黑、蓝、红），重点模块默认用**经典蓝搭配极浅蓝底**（`BLUE_SOFT`）。表格选中行、数组元素或位域可用稍深的浅蓝底（`BLUE_TINT`）。表头或大面积实底需要较深的蓝色时，优先用 `BLUE_SOLID` 搭配白字。它比浅底上的文字、细线和箭头所用的 `BLUE` 稍浅。
+
+多色图中需要突出主线时，经典蓝依然适用。若不同颜色争夺注意力，可用 `SvgDoc(blue="balanced")` 切换到更柔和的**协调蓝**。同系列插图通常沿用同一套蓝色。
 
 | 想表达的关系 | 适用图形 | 建议配色 |
 | --- | --- | --- |

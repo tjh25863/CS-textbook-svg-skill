@@ -2,14 +2,14 @@
 
 ## 1. Built-in palettes
 
-Prefer the named colors and styles in [svg_kit.py](../scripts/svg_kit.py). The roles below are suggestions. Choose meanings that fit the subject and keep them consistent across related figures. Set the colors and component styles explicitly. Changing `mode` from `color` to `semantic` alone leaves the drawing unchanged. `bw` converts supported paints to grayscale on export.
+Prefer the named colors and styles in [svg_kit.py](../scripts/svg_kit.py). The roles below are suggestions. Combine colors across groups as needed and keep their meanings consistent across related figures. Changing `mode` from `color` to `semantic` alone leaves the drawing unchanged. Assign colors and component styles explicitly. `bw` converts supported paints to grayscale on export.
 
 Start with one accent for the main relationship. Repeat it at the source, along the path and at the destination where that helps tracing. Use the dark color for small text, contours and arrows. Use pale fills sparingly, especially on large panels. Add another hue when readers need to distinguish a different relationship.
 
 ### `color` — Dual-Accent Textbook
 Best for system/hardware architectures, microarchitecture, lookup tables + logic, OS/network subsystems, FSMs, flowcharts and protocol frames.
 
-For emphasis in a limited palette such as black, blue and red, start with classic blue (`#1d4ed8`) on a near-white fill (`#f8faff`). Keep ordinary blocks neutral. Elsewhere, choose by visual weight. Balanced blue (`#24629c`) can sit more quietly alongside other accents. Match existing figures when extending a series. Set [`blue` on the document](api.md#1-constructor--export) to coordinate labels, highlights, lines and arrows.
+For emphasis in a limited palette such as black, blue and red, start with classic blue (`#1d4ed8`) on a near-white fill (`#f8faff`). Keep ordinary blocks neutral. Classic blue also works in a multicolor figure when it should draw the eye first. Consider balanced blue (`#24629c`) when blue covers a large area or competes with other accents. Match existing figures when extending a series. Set [`blue` on the document](api.md#1-constructor--export) to coordinate labels, highlights, lines and arrows.
 
 | Token | Hex | Visual Role |
 | :--- | :--- | :--- |
@@ -23,9 +23,10 @@ For emphasis in a limited palette such as black, blue and red, start with classi
 | `HDR_DARK` / `HDR_BG` | `#3f3f46` / `#e5e7eb` | Flexible table/register header fills: medium charcoal `HDR_DARK` (or `TEXT`/`INK`) for crisp hardware anchors; light gray `HDR_BG` for dense or multi-table layouts |
 | `BLUE` / `BLUE_SOFT` / `BLUE_TINT` / `BLUE_MID` | `#1d4ed8` / `#f8faff` / `#e8f0fe` / `#dbeafe` | Classic blue (default). Use `BLUE` for emphasis, borders and control wires, `BLUE_SOFT` for bordered blocks, `BLUE_TINT` for selected rows and fields, and `BLUE_MID` for a stronger step in an ordered scale. |
 | `BLUE_BALANCED` / `BLUE_SOFT` / `BLUE_BALANCED_TINT` / `BLUE_BALANCED_MID` | `#24629c` / `#f8faff` / `#e0edf8` / `#c8dff3` | The same roles with `blue="balanced"`. Both blues share the lightest panel fill. |
+| `BLUE_SOLID` / `BLUE_BALANCED_SOLID` | `#3460dc` / `#3a72a6` | For headers and large areas that need a deep blue fill, prefer `BLUE_SOLID` with white text. In either blue family, this fill is slightly lighter than `BLUE`. Large panels can still use `BLUE_SOFT` with dark text. |
 | `RED` / `RED_SOFT` / `RED_MID` | `#aa373e` / `#fdeeee` / `#f6d6d6` | Feedback/writeback/refill/redirect paths (`fwd` dash-dot), hazards, alerts or removed items. Prefer neutral ink for routine labels and MUX port indices. |
 
-Logic gates and flowchart decisions default to neutral. Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed or dash-dot stroke carries a specific meaning.
+Logic gates, decisions and bit-field values default to neutral. Activation bars start blue and half-cell shading starts green. Adjust `fill` and `stroke` on activation bars or `shade_fill` on split cells if those colors already mean something else. Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed or dash-dot stroke carries a specific meaning.
 
 | Wire `kind` | Color | Stroke Width | Dash Pattern | Semantic Meaning |
 | :--- | :--- | :--- | :--- | :--- |

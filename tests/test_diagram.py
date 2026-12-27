@@ -174,6 +174,34 @@ class ComponentTests(unittest.TestCase):
         doc.fsm_node(400, 250, 30, "S", label=0)
         self.assertEqual(labels().count("0"), 8)
 
+    def test_bit_values_only_accented_when_requested(self):
+        from svg_kit import TEXT, RED, BLUE_BALANCED
+        doc = SvgDoc(blue="balanced")
+        doc.bit_row(10, 40, 48, [(80, "0", "V", 0), (80, "1", "D", 1, BLUE_TINT, BLUE)])
+        doc.bit_row(10, 120, 48, [(80, "2", "A", 2), (80, "3", "B", 3, PAPER, MUTED)],
+                    val_color=RED)
+        root = ET.fromstring(doc.to_svg())
+        values = [el.get("fill") for el in root.findall("{*}text") if el.text in "0123"]
+        self.assertEqual(values, [MUTED, TEXT, MUTED, BLUE_BALANCED, MUTED, RED, MUTED, MUTED])
+
+    def test_gate_colors_and_style_fallback(self):
+        from svg_kit import GREEN, GREEN_SOFT
+        doc = SvgDoc(mode="semantic")
+        doc.cmp_circle(40, 60, kind="green")
+        doc.and_gate(90, 42, kind="green")
+        doc.diamond(220, 60, 90, 52, "ok", kind="green")
+        root = ET.fromstring(doc.to_svg())
+        for tag in ("circle", "path", "polygon"):
+            el = root.find("{*}" + tag)
+            self.assertEqual((el.get("fill"), el.get("stroke")), (GREEN_SOFT, GREEN))
+        with self.assertWarnsRegex(UserWarning, "Unknown block style 'bleu'"):
+            doc.block(10, 120, 100, 60, "X", kind="bleu")
+        with self.assertWarnsRegex(UserWarning, "Unknown wire style 'bleu'"):
+            doc.wire("M110 150H180", kind="bleu")
+        root = ET.fromstring(doc.to_svg())
+        self.assertEqual(root.find("{*}rect[@data-role='box']").get("fill"), PAPER)
+        self.assertEqual(root.find(".//*[@data-role='wire-data']").get("stroke"), INK)
+
     def test_optional_orthogonal_validation(self):
         doc = SvgDoc()
         with self.assertRaisesRegex(ValueError, "Diagonal segment"):
@@ -245,6 +273,25 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(draw(blue="balanced"), draw(blue="balanced", mode="semantic"))
         with self.assertRaises(ValueError):
             SvgDoc(blue="unknown")
+
+    def test_solid_blue_headers_keep_white_text_and_dark_accents(self):
+        from svg_kit import BLUE_SOLID, BLUE_BALANCED, BLUE_BALANCED_SOLID, BLUE_BALANCED_TINT
+        for family, solid, ink, tint in [
+            ("classic", BLUE_SOLID, BLUE, BLUE_TINT),
+            ("balanced", BLUE_BALANCED_SOLID, BLUE_BALANCED, BLUE_BALANCED_TINT),
+        ]:
+            with self.subTest(family=family):
+                doc = SvgDoc(blue=family)
+                doc.table_block(20, 20, [(100, "Key")], [["Item"]], header_fill=BLUE_SOLID,
+                                highlight_rows={0: (BLUE_TINT, BLUE)})
+                doc.pipe_reg(160, 20, 80, 120, "Reg", header_fill=BLUE_SOLID)
+                root = ET.fromstring(doc.to_svg())
+                headers = root.findall(".//*[@data-role='table_hdr']")
+                self.assertEqual([h.get("fill") for h in headers], [solid, solid])
+                self.assertEqual(root.find(".//*[@data-role='box']").get("fill"), tint)
+                labels = {e.text: e.get("fill") for e in root.findall("{*}text")}
+                self.assertEqual(labels, {"Key": PAPER, "Item": ink, "Reg": PAPER})
+                self.assertNotEqual(solid, ink)
 
     def test_sequence_and_monochrome(self):
         doc = SvgDoc(mode="bw",font_profile="thesis")

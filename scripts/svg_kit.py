@@ -16,6 +16,7 @@ from html import escape
 import math
 from pathlib import Path
 import re
+import warnings
 import xml.etree.ElementTree as ET
 
 if __package__:
@@ -55,6 +56,7 @@ BW_GRID = "#a4a4a4"
 
 # color: Dual-accent textbook tokens
 BLUE = BLUE_CLASSIC = "#1d4ed8"
+BLUE_SOLID = BLUE_CLASSIC_SOLID = "#3460dc"  # Deep blue backgrounds for headers and large blocks with white text
 BLUE_SOFT = "#f8faff"   # Whisper-light wash for bordered focus blocks & panels
 BLUE_TINT = BLUE_CLASSIC_TINT = "#e8f0fe"  # Selected rows and fields
 BLUE_MID = BLUE_CLASSIC_MID = "#dbeafe"    # Deeper step for ordered scales
@@ -62,10 +64,12 @@ _BLUE_HATCH = "#bfdbfe"
 
 # Balanced blue shares the same near-white BLUE_SOFT.
 BLUE_BALANCED = "#24629c"
+BLUE_BALANCED_SOLID = "#3a72a6"
 BLUE_BALANCED_TINT = "#e0edf8"
 BLUE_BALANCED_MID = "#c8dff3"
 _BALANCED_BLUES = {
     BLUE: BLUE_BALANCED,
+    BLUE_SOLID: BLUE_BALANCED_SOLID,
     BLUE_TINT: BLUE_BALANCED_TINT,
     BLUE_MID: BLUE_BALANCED_MID,
     _BLUE_HATCH: "#abcce8",
@@ -88,6 +92,22 @@ AMBER_SOFT = "#fff0d1"
 VOID_BG = "#f4f4f5"
 VOID_BR = "#64748b"
 VOID_TXT = "#475569"
+
+_GATE_COLORS = {
+    "hw": (PAPER, INK), "ctrl": (BLUE_SOFT, BLUE), "blue": (BLUE_SOFT, BLUE),
+    "red": (RED_SOFT, RED), "fwd": (RED_SOFT, RED), "green": (GREEN_SOFT, GREEN),
+    "cyan": (CYAN_SOFT, CYAN), "amber": (AMBER_SOFT, AMBER),
+}
+
+
+def _style_key(component, key, choices, default):
+    """Keep the fallback for older scripts while making an ignored style visible."""
+    if key in choices:
+        return key
+    warnings.warn(f"Unknown {component} style {key!r}. Using {default!r}. "
+                  f"Available styles: {', '.join(map(str, choices))}", stacklevel=3)
+    return default
+
 
 WIRE_STYLES = {
     # Color / Architecture / Circuit
@@ -621,7 +641,8 @@ class SvgDoc:
     # ==========================================================================
     def wire(self, d, kind="data", arrow=True, arrow_start=False, sw=None, dash=None, layer=None, fg=False, role=None):
         tgt = layer if layer is not None else (self.fg_wires if fg else self.wires)
-        col, default_w, default_dash, mk, mk_rev = WIRE_STYLES.get(kind, WIRE_STYLES["data"])
+        kind = _style_key("wire", kind, WIRE_STYLES, "data")
+        col, default_w, default_dash, mk, mk_rev = WIRE_STYLES[kind]
         width = sw if sw is not None else default_w
         use_dash = dash if dash is not None else default_dash
         da = f' stroke-dasharray="{use_dash}"' if use_dash else ""
@@ -672,7 +693,7 @@ class SvgDoc:
             self.dot(pts[0][0], pts[0][1], kind=kind, r=2.8, tap=True)
 
     def dot(self, x, y, kind="data", r=3.0, tap=False):
-        col = WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+        col = WIRE_STYLES[_style_key("dot", kind, WIRE_STYLES, "data")][0]
         rl = "tap-dot" if tap else "dot"
         self.junctions.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{col}" data-role="{rl}"/>')
 
@@ -780,7 +801,7 @@ class SvgDoc:
             "blue":  (BLUE_SOFT, BLUE, BLUE, BLUE),
             "bw":    (PAPER, BW_GRID, BW_INK, BW_MID),
         }
-        fill, stroke, tcol, rcol = tones.get(tone, tones["white"])
+        fill, stroke, tcol, rcol = tones[_style_key("domain_panel", tone, tones, "white")]
         self.rect(self.bg, x, y, w, h, fill=fill, stroke=stroke, sw=1.2, rx=rx, dash=dash, role="group")
         if _has_label(title):
             self.txt(x + 12, y + 22, title, size=title_size, weight=self._module_weight, color=tcol)
@@ -821,7 +842,7 @@ class SvgDoc:
             "bw_alt": (SURFACE_ALT, BW_INK, 1.55, None,  BW_INK),
             "bw_inv": (BW_INK,      BW_INK, 1.55, None,  PAPER),
         }
-        fill, stroke, sw, dash, tcol = styles.get(kind, styles["hw"])
+        fill, stroke, sw, dash, tcol = styles[_style_key("block", kind, styles, "hw")]
         title_size, sub_size, line_size = map(self._calib_size, (title_size, sub_size, line_size))
         has_sub = _has_label(sub)
         sub_mono = has_sub and not _has_cjk(sub)
@@ -898,7 +919,7 @@ class SvgDoc:
 
         cols: list of (width, header_label)
         rows: list of sequences of cell strings (length == len(cols))
-        header_fill: HDR_DARK (#3f3f46), TEXT (#262626), INK (#111111) or HDR_BG (#e5e7eb).
+        header_fill: HDR_DARK by default. Use BLUE_SOLID for a deep blue header with white text.
         header_text: auto-selected (PAPER on dark fill, INK on light fill) when None.
         highlight_rows: dict {row_idx: (bg_fill, text_color)}. Selected rows use bold text.
         Returns dict with x/y/w/h, anchors (left/right/top/bottom), row_cys and col_xs.
@@ -1004,39 +1025,35 @@ class SvgDoc:
         highlight = highlight or {}
         v_sz, i_sz = self._calib_size(val_size), self._calib_size(idx_size)
         centers = []
+        styles = {
+            None: (PAPER, INK, INK, False),
+            "inv": (BW_INK, BW_INK, PAPER, True),
+            "soft": (BW_SOFT, BW_INK, BW_INK, True),
+            "blue": (BLUE_TINT, BLUE, BLUE, True),
+            "red": (RED_SOFT, RED, RED, True),
+            "green": (GREEN_SOFT, GREEN, GREEN, True),
+            "cyan": (CYAN_SOFT, CYAN, CYAN, True),
+            "amber": (AMBER_SOFT, AMBER, AMBER, True),
+        }
         for i, v in enumerate(values):
             cx_left = x + i * (cell_w + gap)
             cx_mid = cx_left + cell_w / 2.0
             centers.append(cx_mid)
             style = highlight.get(i)
-            if isinstance(style, tuple):
-                fill, stroke, tcol, bold = style
-            elif style == "inv":
-                fill, stroke, tcol, bold = BW_INK, BW_INK, PAPER, True
-            elif style == "soft":
-                fill, stroke, tcol, bold = BW_SOFT, BW_INK, BW_INK, True
-            elif style == "blue":
-                fill, stroke, tcol, bold = BLUE_TINT, BLUE, BLUE, True
-            elif style == "red":
-                fill, stroke, tcol, bold = RED_SOFT, RED, RED, True
-            elif style == "green":
-                fill, stroke, tcol, bold = GREEN_SOFT, GREEN, GREEN, True
-            elif style == "cyan":
-                fill, stroke, tcol, bold = CYAN_SOFT, CYAN, CYAN, True
-            elif style == "amber":
-                fill, stroke, tcol, bold = AMBER_SOFT, AMBER, AMBER, True
-            else:
-                fill, stroke, tcol, bold = PAPER, INK, INK, False
+            if not isinstance(style, tuple):
+                style = styles[_style_key("array_strip", style, styles, None)]
+            fill, stroke, tcol, bold = style
             self.rect(self.nodes, cx_left, y, cell_w, cell_h, fill=fill, stroke=stroke, sw=1.45, rx=rx, role="box")
             self.txt(cx_mid, y + cell_h / 2.0 + v_sz * 0.35, v, size=v_sz, weight=700 if bold else self._body_weight, color=tcol, align="middle", mono=not _has_cjk(v), auto_scale=False)
             if indices is not None and i < len(indices):
                 self.txt(cx_mid, y - 8, indices[i], size=i_sz, weight=self._body_weight, color=MUTED, align="middle", mono=True, auto_scale=False)
         return centers
 
-    def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12, bit_size=11.5, mono=None):
+    def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12,
+                bit_size=11.5, mono=None, *, val_color=TEXT):
         """Proportional bit-field / packet-header / instruction-format strip.
 
-        fields: list of (width, bit_range, field_name[, value[, fill_color]])
+        fields: list of (width, bit_range, field_name[, value[, fill_color[, value_color]]])
         """
         cx = x
         spans = []
@@ -1054,7 +1071,8 @@ class SvgDoc:
             if _has_label(val):
                 v_mono = (not _has_cjk(val)) if mono is None else mono
                 self.txt(cx + fw / 2.0, y + h * 0.42, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
-                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=BLUE, align="middle", mono=v_mono, auto_scale=False)
+                color = item[5] if len(item) > 5 and item[5] is not None else val_color
+                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=color, align="middle", mono=v_mono, auto_scale=False)
             else:
                 self.txt(cx + fw / 2.0, y + h / 2.0 + l_sz * 0.35, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
             spans.append((cx, cx + fw))
@@ -1114,7 +1132,7 @@ class SvgDoc:
             "cyan":      (CYAN_SOFT,   CYAN,    CYAN),
             "amber":     (AMBER_SOFT,  AMBER,   AMBER),
         }
-        fill, stroke, tcol = styles.get(style, styles["white"])
+        fill, stroke, tcol = styles[_style_key("graph_node", style, styles, "white")]
         sz = self._calib_size(size)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=sw, role="node")
         self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700 if (bold or style == "filled") else self._body_weight, color=tcol, align="middle", mono=mono, auto_scale=False)
@@ -1132,7 +1150,7 @@ class SvgDoc:
             "cyan":      (CYAN_SOFT,   CYAN,  CYAN),
             "amber":     (AMBER_SOFT,  AMBER, AMBER),
         }
-        fill, stroke, ccol = styles.get(style, styles["white"])
+        fill, stroke, ccol = styles[_style_key("fsm_node", style, styles, "white")]
         c_sz, l_sz = self._calib_size(code_size), self._calib_size(label_size)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.8, role="node")
         if double:
@@ -1289,16 +1307,14 @@ class SvgDoc:
         return anchors(x, y, w, h, pts, {"in1": ("left", .25), "in2": ("left", .75)}, include_box=True)
 
     def cmp_circle(self, cx, cy, r=18, sym="==", kind="hw"):
-        fill = BLUE_SOFT if kind in ("ctrl", "blue") else (RED_SOFT if kind in ("fwd", "red") else PAPER)
-        stroke = BLUE if kind in ("ctrl", "blue") else (RED if kind in ("fwd", "red") else INK)
+        fill, stroke = _GATE_COLORS[_style_key("cmp_circle", kind, _GATE_COLORS, "hw")]
         sz = self._calib_size(13)
         self.circle(self.nodes, cx, cy, r, fill=fill, stroke=stroke, sw=1.65, role="node")
         self.txt(cx, cy + sz * 0.35, sym, size=sz, weight=700, color=stroke, align="middle", mono=True, auto_scale=False)
         return anchors(cx-r, cy-r, 2*r, 2*r, include_box=True)
 
     def and_gate(self, x, y, w=38, h=36, kind="hw"):
-        fill = BLUE_SOFT if kind in ("ctrl", "blue") else PAPER
-        stroke = BLUE if kind in ("ctrl", "blue") else INK
+        fill, stroke = _GATE_COLORS[_style_key("and_gate", kind, _GATE_COLORS, "hw")]
         r = h / 2.0
         d = f"M{x:.1f} {y:.1f} H{x+w-r:.1f} A{r:.1f} {r:.1f} 0 0 1 {x+w-r:.1f} {y+h:.1f} H{x:.1f} Z"
         self.nodes.append(f'<path d="{d}" fill="{fill}" stroke="{stroke}" stroke-width="1.65" data-role="gate"/>')
@@ -1420,14 +1436,11 @@ class SvgDoc:
     def diamond(self, cx, cy, w, h, title, sub=None, kind="hw", title_size=12.5, sub_size=11.5):
         """Decision diamond for flowcharts; returns bbox and vertex anchor coordinates."""
         styles = {
-            "hw":     (PAPER,       INK,    1.6, INK),
-            "ctrl":   (BLUE_SOFT,   BLUE,   1.6, BLUE),
-            "blue":   (BLUE_SOFT,   BLUE,   1.6, BLUE),
-            "red":    (RED_SOFT,    RED,    1.6, RED),
+            **{key: (fill, ink, 1.6, ink) for key, (fill, ink) in _GATE_COLORS.items()},
             "bw":     (PAPER,       BW_INK, 1.55, BW_INK),
             "bw_alt": (SURFACE_ALT, BW_INK, 1.55, BW_INK),
         }
-        fill, stroke, sw, tcol = styles.get(kind, styles["hw"])
+        fill, stroke, sw, tcol = styles[_style_key("diamond", kind, styles, "hw")]
         t_sz, s_sz = self._calib_size(title_size), self._calib_size(sub_size)
         pts = f"{cx:.1f},{cy-h/2:.1f} {cx+w/2:.1f},{cy:.1f} {cx:.1f},{cy+h/2:.1f} {cx-w/2:.1f},{cy:.1f}"
         self.poly(self.nodes, pts, fill=fill, stroke=stroke, sw=sw, role="box")

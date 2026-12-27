@@ -20,7 +20,7 @@ from svg_kit import SvgDoc, PAPER, INK, TEXT, SURFACE_ALT, BLUE, BLUE_TINT, RED
 def build_demo_tlb(out_svg):
     doc = SvgDoc(width=800, height=428, title="TLB 虚拟地址转换原理结构", print_mm=150, mode="color")
 
-    # 1. 虚拟地址 & 物理地址（同一基线、位范围均标在格子上方；仅索引格与命中行用 BLUE_TINT 关联）
+    # 1. 虚拟地址 & 物理地址（同一基线、位范围均标在格子上方；索引格与候选行用 BLUE_TINT 关联）
     doc.txt(20, 24, "虚拟地址 [31:0]", size=13, weight=700, color=INK)
     va_spans = doc.bit_row(
         20, 48, 38,
@@ -59,7 +59,7 @@ def build_demo_tlb(out_svg):
     idx_cy = tbl["row_cys"][2]
     tbl_bot = tbl["y"] + tbl["h"]
 
-    # 索引 -> 命中行
+    # 索引选出候选行，标记匹配且有效才命中
     idx_x = sum(va_spans[1]) / 2.0
     doc.ortho_wire([(idx_x, 86), (idx_x, 108), (28, 108), (28, idx_cy), (tbl["x"], idx_cy)], kind="ctrl", arrow=True)
     doc.txt(34, 126, "idx", size=12, weight=700, color=BLUE, mono=True)

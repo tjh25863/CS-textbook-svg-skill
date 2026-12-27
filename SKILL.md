@@ -24,11 +24,11 @@ description: >-
 
 - **Choose a form that reveals the mechanism.** Use domain symbols, shapes, ports and connections to show how things work. Tables and uniform cells suit lookup and comparison. When readers need to follow a process, consider showing changes in state or timing directly on the structure involved. Combine components freely or design a new form.
 - **Let the subject set the complexity.** Draw a detailed, interconnected figure when readers need to trace several parts working together. Usually separate panels with no connections between them. Keep them together when a direct comparison or shared axis clarifies the relationship.
-- **Compose the paths and shapes together.** Reserve room for important connections before sizing the blocks. Use proximity, alignment and whitespace to group related elements. Keep supporting structure quiet and carry emphasis along the relationship the reader should follow.
+- **Compose paths and shapes together.** Reserve space for important connections early. Use position, shape, alignment and whitespace to reveal the main relationship. Give dense regions local focal points while keeping the overall reading path clear. Let supporting detail recede.
 - Give arrows clear sources and targets. Label objects and links directly. A label background may cover a grid or lifeline. Keep signals, junctions, outlines, activations and arrowheads visible.
 - Give emphasis, line weights and dashes a clear meaning. Across a series, match apparent type size, strokes, arrowheads, color meanings and symbols at placement size. Let each figure have its own composition.
 
-**Learn from relevant figures.** Start with the project's figures and user references. For design ideas, consult [Diagram Layouts](references/diagram-archetypes.md), inspect related [previews](assets/) or read [drawing scripts](examples/). Identify what makes a relationship easy to see and adapt that idea to the subject.
+**Learn from relevant figures.** Start with project figures and user references. Explore [layouts](references/diagram-archetypes.md), [previews](assets/) or [scripts](examples/) as useful. Identify what makes the mechanism easy to see. Adapt that idea freely, choosing a composition, density and scale suited to this figure.
 
 **Online references are optional.** When search and image viewing are available, consult reliable textbooks or technical sources as needed. Verify details against the project. Proceed with local materials if no useful reference is available.
 
@@ -39,15 +39,15 @@ Use these six defaults. Adapt a specific rule when the user, a reference, a doma
 1. Omit the visible figure title. Short panel headings and SVG title metadata are fine.
 2. Keep short labels, branch conditions and key values where readers need them. Use a compact legend only when the visual encoding needs one. Omit side notes, explanatory boxes and summaries that repeat the figure.
 3. Keep the white canvas, textbook palette and restrained strokes. Adapt outlines and proportions for clarity and visual balance.
-4. Route architecture and structural diagrams orthogonally, with clear lanes and room for arrowheads.
+4. Prefer orthogonal wiring for structural connections. Use sloped guides for enlargements, diagonal messages for transit time or curved transitions when they clarify the relationship.
 5. In wiring diagrams and data paths, mark junctions of three or more branches with solid dots. Leave unconnected crossings unmarked. Follow domain conventions for other diagrams.
 6. Match the typeface and apparent size of repeated labels, including mixed scripts. Smaller secondary labels are fine if legible at reading size.
 
 ## Style and drawing choices
 
 - Connect wires to contour anchors or named ports. For circular nodes, pass centers and trim distances to `edge()`.
-- Prefer the built-in palette. Keep the structure neutral and use an accent only where it helps readers follow a relationship. Pair dark labels and arrows with pale fills of the same hue. Blue suits focus or control, red suits feedback or alerts. For several dependencies, consider `semantic`. Choose `bw` for monochrome.
-- In a limited palette such as black, blue and red, emphasize key blocks with classic blue on a near-white blue fill (`BLUE` on `BLUE_SOFT`, the default for blue blocks). For other figures, choose by visual balance. Consider `blue="balanced"` when several colors compete for attention. Usually keep one blue across a series.
+- Prefer the built-in palette. Keep structure neutral. Use blue for focus or control and red for feedback or alerts as appropriate. Mix in green, cyan or amber to distinguish relationships. Assign colors explicitly in both `color` and `semantic`. Choose `bw` for monochrome.
+- For key blocks in a limited palette, pair classic `BLUE` text and outlines with near-white `BLUE_SOFT`. Use `BLUE_TINT` for selected rows or fields. When a header or large area calls for a deep blue fill, prefer `BLUE_SOLID` with white text. It is slightly lighter than the `BLUE` used for fine lines and arrows on light backgrounds. Consider `blue="balanced"` when accents compete. Usually keep one blue family across a series.
 - Match the document's language and typography. The kit defaults to `sans`. Choose `thesis` for Songti and Times New Roman body text when available. Code labels can remain monospace. Use `lang="en"` for English timeline and crossing labels.
 
 See [Visual System](references/visual-system.md) for palettes, fonts and sizing.
