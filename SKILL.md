@@ -22,11 +22,12 @@ description: >-
 
 **Think through the design before drawing.** What should the reader be able to see, trace or compare at a glance? Decide where the eye should land and what it should follow. For complex subjects, compare different ways to represent the mechanism, considering clarity, visual balance and appeal. Show alternatives only when helpful or requested.
 
-- **Choose a form that reveals the mechanism.** Use domain symbols, shapes, ports and connections to show how things work. Tables and uniform cells suit lookup and comparison. When readers need to follow a process, consider showing changes in state or timing directly on the structure involved. Combine components freely or design a new form.
+- **Choose a form that reveals the mechanism.** Use domain symbols, shapes, ports and connections to show how things work. Consider a change of scale, an exploded view, aligned comparisons or a trajectory. Show changes in state or timing directly on the structure involved when that makes them easier to follow. Combine components freely or design a new form.
 - **Let the subject set the complexity.** Draw a detailed, interconnected figure when readers need to trace several parts working together. Usually separate panels with no connections between them. Keep them together when a direct comparison or shared axis clarifies the relationship.
-- **Compose paths and shapes together.** Reserve space for important connections early. Use position, shape, alignment and whitespace to reveal the main relationship. Give dense regions local focal points while keeping the overall reading path clear. Let supporting detail recede.
+- **Compose paths and shapes together.** Reserve space for important connections early. Use alignment, proximity and whitespace to group related parts. Add enclosing frames where the boundary itself conveys information. Avoid turning every concept into a separate card.
+- **Shape the visual hierarchy.** Balance size, spacing and contrast to guide the eye through dense regions. Judge colored area, saturation, stroke width and bold type together. Let supporting details recede when they compete with the main path.
 - Give arrows clear sources and targets. Label objects and links directly. A label background may cover a grid or lifeline. Keep signals, junctions, outlines, activations and arrowheads visible.
-- Give emphasis, line weights and dashes a clear meaning. Across a series, match apparent type size, strokes, arrowheads, color meanings and symbols at placement size. Let each figure have its own composition.
+- Choose color, line pattern and weight independently. Prefer solid lines unless a different pattern conveys meaning or follows convention. Across a series, coordinate type size, strokes, arrowheads, colors and symbols at placement size. Let each figure have its own composition.
 
 **Learn from relevant figures.** Start with project figures and user references. Explore [layouts](references/diagram-archetypes.md), [previews](assets/) or [scripts](examples/) as useful. Identify what makes the mechanism easy to see. Adapt that idea freely, choosing a composition, density and scale suited to this figure.
 
@@ -46,8 +47,9 @@ Use these six defaults. Adapt a specific rule when the user, a reference, a doma
 ## Style and drawing choices
 
 - Connect wires to contour anchors or named ports. For circular nodes, pass centers and trim distances to `edge()`.
-- Prefer the built-in palette. Keep structure neutral. Use blue for focus or control and red for feedback or alerts as appropriate. Mix in green, cyan or amber to distinguish relationships. Assign colors explicitly in both `color` and `semantic`. Choose `bw` for monochrome.
-- For key blocks in a limited palette, pair classic `BLUE` text and outlines with near-white `BLUE_SOFT`. Use `BLUE_TINT` for selected rows or fields. When a header or large area calls for a deep blue fill, prefer `BLUE_SOLID` with white text. It is slightly lighter than the `BLUE` used for fine lines and arrows on light backgrounds. Consider `blue="balanced"` when accents compete. Usually keep one blue family across a series.
+- Prefer the built-in palette. Keep structure neutral. Let the subject determine color meanings and keep them consistent within the figure. Blue can mark focus or control, red feedback or alerts. Use green, cyan or amber where useful. Assign colors explicitly in both `color` and `semantic`. Choose `bw` for monochrome.
+- Prefer classic blue for emphasis in a limited palette. Consider `blue="balanced"` when accents compete. Usually keep one blue family across a series.
+- Within either family, pair `BLUE` text, outlines and arrows with near-white `BLUE_SOFT` on key blocks. Use `BLUE_TINT` for selected rows or fields. For headers or large areas that need a deep blue fill, prefer the slightly lighter `BLUE_SOLID` with white text.
 - Match the document's language and typography. The kit defaults to `sans`. Choose `thesis` for Songti and Times New Roman body text when available. Code labels can remain monospace. Use `lang="en"` for English timeline and crossing labels.
 
 See [Visual System](references/visual-system.md) for palettes, fonts and sizing.
@@ -68,7 +70,7 @@ python "<skill_dir>/scripts/check.py" my_diagram.py out.svg --scale 2
 
 ## Review from the reader's perspective
 
-1. **Review the design even after a passing audit.** Open the rendered PNG when a viewer is available. At thumbnail size, check the focal point, balance and density. At reading size, set aside your intended explanation. What do the positions, arrows, labels and emphasis actually imply? Check what triggers a change, what is affected and when the change takes effect.
+1. **Review the design even after a passing audit.** Open the rendered PNG when a viewer is available. At thumbnail size, check the focal point, balance and density. Do repeated frames, headers or bold labels draw more attention than the main relationship? At reading size, set aside your intended explanation. What do the positions, arrows, labels and emphasis actually imply? Check what triggers a change, what is affected and when the change takes effect.
 2. **Reconsider the visual form.** If the reader must piece the mechanism together from labels, try a different grouping, path or composition before adding words. Keep the most direct, visually appealing design. Remove explanations the surrounding text already supplies.
 3. Trace the result against the source. Check arrow directions and destinations, units, totals, scale, conditions, transitions and message order. For intricate behavior, an execution trace or independent calculation can help verify key relationships.
 4. Zoom into dense labels, node boundaries, junctions, arrow tips and activation bars. Check for occlusion, gaps, unintended connections and ambiguous label placement. Custom geometry may escape detection.

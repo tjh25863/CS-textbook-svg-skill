@@ -13,7 +13,7 @@ python "<skill_dir>/scripts/check.py" my_fig.py [out.svg] [--scale 2] [--fit] [-
 - `check.py` checks the final SVG after any fit. Exit 0 means PASS, 1 means failure, and 2 means PARTIAL for unavailable rendering or conflicting export requests. Invalid arguments also exit 2. Explicit `--skip-render` alone requests a static check.
 - Static checks follow nested groups, SVG transform attributes, inherited font sizes, inline absolute lengths and common physical units. Browser checks measure shaped text in the root viewBox. Inspect complex CSS, relative units, positioned spans and reused symbols separately.
 - For direct SVG, tag wires with `data-role="wire-data"` on a path, line or polyline. Use `box` on block rectangles and polygons, `group` on outer container/domain panels (so entering wires do not trigger `[WIRE-NODE]`), `node` on circles, `dot` for junctions with three or more connected branches and `tap-dot` for forwarding source taps. Untagged geometry has limited coverage.
-- `--strict` promotes warnings to failures. Review notes never fail a check. Even a strict pass cannot confirm intended destinations, label ownership, untagged geometry or technical correctness. Run the regression suite from the skill root with `python -m unittest discover -s tests`. Set `SVG_BROWSER_TESTS=1` for browser verification and `SVG_TEX_TESTS=1` for local LaTeX tests.
+- `--strict` promotes warnings to failures. Review notes and Python warnings from the generator are separate from audit warnings. Inspect them even on a passing run. Even a strict pass cannot confirm intended destinations, label ownership, untagged geometry or technical correctness. Run the regression suite from the skill root with `python -m unittest discover -s tests`. Set `SVG_BROWSER_TESTS=1` for browser verification and `SVG_TEX_TESTS=1` for local LaTeX tests.
 
 ## Individual Tools
 - `audit_svg.py fig.svg [...] [--min-pt 6.0] [--strict]`
@@ -51,7 +51,7 @@ Formulas participate in label checks as single groups. Static checks skip elemen
 | `[PRINT-FONT]` | Error | Label size at `data-print-mm` `< --min-pt` (default `6.0 pt`) |
 | `[ARROW-CAP]` | Error | Arrowed wire uses `square`/`round` linecap or `refX` narrower than stroke |
 | `[ARROW-CRAMPED]` | Mixed | Very short fallback arrow is an error. A bent lead-in below 14 px is a warning |
-| `[LOW-CONTRAST]` | Warning | Similar supported solid colors for text and the topmost filled rectangle, rounded rectangle or polygon behind its center |
+| `[LOW-CONTRAST]` | Warning | Estimated text contrast below 4∶1 at the label center. Checks solid canvas, panel, node, cell and label-mask fills in paint order, including circles, ellipses and polygons. Review mixed spans, patterns, gradients and partial coverage visually. |
 | `[INVALID-PATH]` | Error | Malformed path data. The audit skips that path and continues checking other elements |
 | `[SVG-LIMIT]` | Warning | Static review skipped or approximated unsupported layout features |
 | `[PROSE-WARN]` | Note | Long prose or a note prefix |

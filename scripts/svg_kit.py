@@ -23,12 +23,12 @@ if __package__:
     from . import svg_latex
     from .svg_layout import anchors, distribute, label_position, route_ortho
     from .svg_path import commands, trim
-    from .svg_units import DEFAULT_MIN_PT, paint_luma
+    from .svg_units import DEFAULT_MIN_PT, TEXT_CONTRAST_HINT, contrast_ratio, paint_luma, paint_rgb
 else:
     import svg_latex
     from svg_layout import anchors, distribute, label_position, route_ortho
     from svg_path import commands, trim
-    from svg_units import DEFAULT_MIN_PT, paint_luma
+    from svg_units import DEFAULT_MIN_PT, TEXT_CONTRAST_HINT, contrast_ratio, paint_luma, paint_rgb
 
 # ==============================================================================
 # Palette Tokens
@@ -301,8 +301,20 @@ def _has_cjk(s):
 
 
 def _is_dark(color):
-    luma = paint_luma(color)
-    return luma is not None and luma < 0.5
+    rgb = paint_rgb(color)
+    return rgb is not None and contrast_ratio(rgb, paint_rgb(PAPER)) > contrast_ratio(rgb, paint_rgb(INK))
+
+
+def _on_fill(fill, explicit=None, default=INK):
+    """Preserve explicit inks and light-background styling."""
+    if explicit is not None:
+        return explicit
+    if _is_dark(fill):
+        return PAPER
+    rgb = paint_rgb(fill)
+    if rgb is not None and default != INK and contrast_ratio(rgb, paint_rgb(default)) < TEXT_CONTRAST_HINT:
+        return INK
+    return default
 
 
 def _heading_weight(weight):
@@ -356,8 +368,8 @@ class SvgDoc:
         if blue not in ("classic", "balanced"):
             raise ValueError("Use 'classic' or 'balanced' for blue")
         self.blue = blue
-        self.mode = mode  # "color" | "bw" | "semantic"
-        self.font_profile = font_profile if font_profile in self.FONT_PROFILES else "sans"
+        self.mode = _style_key("mode", mode, ("color", "bw", "semantic"), "color")
+        self.font_profile = _style_key("font_profile", font_profile, self.FONT_PROFILES, "sans")
 
         thesis = self.font_profile == "thesis"
         self._body_weight = 400 if thesis else 500
@@ -643,6 +655,10 @@ class SvgDoc:
         tgt = layer if layer is not None else (self.fg_wires if fg else self.wires)
         kind = _style_key("wire", kind, WIRE_STYLES, "data")
         col, default_w, default_dash, mk, mk_rev = WIRE_STYLES[kind]
+        if (arrow and not mk) or (arrow_start and not mk_rev):
+            warnings.warn(f"Wire style {kind!r} has no arrowheads. Disable both arrow flags or choose a directed style.",
+                          stacklevel=2)
+            arrow = arrow_start = False
         width = sw if sw is not None else default_w
         use_dash = dash if dash is not None else default_dash
         da = f' stroke-dasharray="{use_dash}"' if use_dash else ""
@@ -931,8 +947,7 @@ class SvgDoc:
             raise ValueError("Selected row index is outside the table")
         h_sz = self._calib_size(hdr_size)
         c_sz = self._calib_size(cell_size)
-        if header_text is None:
-            header_text = PAPER if _is_dark(header_fill) else INK
+        header_text = _on_fill(header_fill, header_text)
 
         def _is_mono(text):
             return (not _has_cjk(text)) if mono is None else mono
@@ -993,7 +1008,7 @@ class SvgDoc:
     def matrix(
         self, x, y, cell_size, row_labels, col_labels, values,
         shade_pred=None, shade_fill=BW_SOFT, border_color=BW_GRID, label_color=BW_MID,
-        text_size=13, label_size=13,
+        text_size=13, label_size=13, *, shade_text=None,
     ):
         """Crisp textbook matrix (distance / adjacency / DP matrix) with outer row/col indices."""
         n_rows, n_cols = len(row_labels), len(col_labels)
@@ -1012,7 +1027,9 @@ class SvgDoc:
                 )
                 self.txt(
                     x + (j + 0.5) * cell_size, y + (i + 0.5) * cell_size + t_sz * 0.35,
-                    val, size=t_sz, weight=self._body_weight, color=BW_INK, align="middle", auto_scale=False,
+                    val, size=t_sz, weight=self._body_weight,
+                    color=_on_fill(shade_fill, shade_text, BW_INK) if shaded else BW_INK,
+                    align="middle", auto_scale=False,
                 )
         w, h = n_cols * cell_size, n_rows * cell_size
         return anchors(x, y, w, h, include_box=True)
@@ -1035,22 +1052,26 @@ class SvgDoc:
             "cyan": (CYAN_SOFT, CYAN, CYAN, True),
             "amber": (AMBER_SOFT, AMBER, AMBER, True),
         }
+        # Paint highlighted outlines last so adjacent plain cells cannot cover a shared edge.
+        highlights = []
         for i, v in enumerate(values):
             cx_left = x + i * (cell_w + gap)
             cx_mid = cx_left + cell_w / 2.0
             centers.append(cx_mid)
             style = highlight.get(i)
+            layer = highlights if gap == 0 and style is not None else self.nodes
             if not isinstance(style, tuple):
                 style = styles[_style_key("array_strip", style, styles, None)]
             fill, stroke, tcol, bold = style
-            self.rect(self.nodes, cx_left, y, cell_w, cell_h, fill=fill, stroke=stroke, sw=1.45, rx=rx, role="box")
+            self.rect(layer, cx_left, y, cell_w, cell_h, fill=fill, stroke=stroke, sw=1.45, rx=rx, role="box")
             self.txt(cx_mid, y + cell_h / 2.0 + v_sz * 0.35, v, size=v_sz, weight=700 if bold else self._body_weight, color=tcol, align="middle", mono=not _has_cjk(v), auto_scale=False)
             if indices is not None and i < len(indices):
                 self.txt(cx_mid, y - 8, indices[i], size=i_sz, weight=self._body_weight, color=MUTED, align="middle", mono=True, auto_scale=False)
+        self.nodes.extend(highlights)
         return centers
 
     def bit_row(self, x, y, h, fields, bit_y_offset=-6, label_size=12.5, val_size=12,
-                bit_size=11.5, mono=None, *, val_color=TEXT):
+                bit_size=11.5, mono=None, *, val_color=None, name_color=None):
         """Proportional bit-field / packet-header / instruction-format strip.
 
         fields: list of (width, bit_range, field_name[, value[, fill_color[, value_color]]])
@@ -1070,17 +1091,19 @@ class SvgDoc:
             n_mono = (not _has_cjk(name)) if mono is None else mono
             if _has_label(val):
                 v_mono = (not _has_cjk(val)) if mono is None else mono
-                self.txt(cx + fw / 2.0, y + h * 0.42, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
+                self.txt(cx + fw / 2.0, y + h * 0.42, name, size=l_sz, weight=self._module_weight, color=_on_fill(fl, name_color), align="middle", mono=n_mono, auto_scale=False)
                 color = item[5] if len(item) > 5 and item[5] is not None else val_color
-                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=color, align="middle", mono=v_mono, auto_scale=False)
+                self.txt(cx + fw / 2.0, y + h * 0.80, val, size=v_sz, weight=self._label_weight, color=_on_fill(fl, color, TEXT), align="middle", mono=v_mono, auto_scale=False)
             else:
-                self.txt(cx + fw / 2.0, y + h / 2.0 + l_sz * 0.35, name, size=l_sz, weight=self._module_weight, color=INK, align="middle", mono=n_mono, auto_scale=False)
+                self.txt(cx + fw / 2.0, y + h / 2.0 + l_sz * 0.35, name, size=l_sz, weight=self._module_weight, color=_on_fill(fl, name_color), align="middle", mono=n_mono, auto_scale=False)
             spans.append((cx, cx + fw))
             cx += fw
         return spans
 
-    def chevron(self, x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, tcol=INK, scol=MUTED, sw=1.4, title_size=12.5, sub_size=11.5):
+    def chevron(self, x, y, w, h, title, sub=None, tip=10, first=False, fill=SURFACE_ALT, stroke=INK, tcol=None, scol=None, sw=1.4, title_size=12.5, sub_size=11.5):
         t_sz, s_sz = self._calib_size(title_size), self._calib_size(sub_size)
+        tcol = _on_fill(fill, tcol)
+        scol = _on_fill(fill, scol, MUTED)
         if first:
             pts = f"{x:.1f},{y:.1f} {x+w-tip:.1f},{y:.1f} {x+w:.1f},{y+h/2:.1f} {x+w-tip:.1f},{y+h:.1f} {x:.1f},{y+h:.1f}"
             cx = x + (w - tip * 0.35) / 2.0
@@ -1188,12 +1211,12 @@ class SvgDoc:
         self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=color,
                  align="middle", mono=mono, auto_scale=False)
 
-    def stage_box(self, cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=INK, dashed=False, hatch=None,
+    def stage_box(self, cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=None, dashed=False, hatch=None,
                   *, label_size=12.5, mono=None):
         x, y = cx - w / 2.0, cy - h / 2.0
         use_fill = f"url(#{hatch})" if hatch else fill
         self.rect(self.nodes, x, y, w, h, fill=use_fill, stroke=stroke, sw=1.35, dash="4 2.5" if dashed else None, role="box")
-        self._stage_label(cx, cy, label, txt_color, label_size, mono)
+        self._stage_label(cx, cy, label, _on_fill(use_fill, txt_color), label_size, mono)
         return anchors(x, y, w, h, include_box=True)
 
     def split_cell(self, cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32,
@@ -1218,8 +1241,7 @@ class SvgDoc:
         h_sz = self._calib_size(hdr_size)
         f_sz = self._calib_size(field_size)
         hdr_h = max(26, math.ceil(h_sz * 1.25 + 10))
-        if header_text is None:
-            header_text = PAPER if _is_dark(header_fill) else INK
+        header_text = _on_fill(header_fill, header_text)
         self.rect(self.nodes, x, y, w, h, fill=SURFACE_ALT, stroke=INK, sw=1.65, role="box")
         self.rect(self.nodes, x, y, w, hdr_h, fill=header_fill, stroke=INK, sw=1.2, role="table_hdr")
         self.txt(x + w / 2.0, y + hdr_h / 2.0 + h_sz * 0.35, name, size=h_sz, weight=700, color=header_text, align="middle", mono=not _has_cjk(name), auto_scale=False)
@@ -1238,7 +1260,7 @@ class SvgDoc:
         self.clk_tick(x + w / 2.0, y + h, size=5.5)
         return result
 
-    def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5, port_color=MUTED):
+    def mux(self, x, y, w, h, inputs=None, title=None, title_in=False, orient="right", fill=PAPER, lbl_size=11.5, port_color=None, *, title_color=None):
         ins = min(10, h * 0.16) if orient in ("right", "left") else min(10, w * 0.15)
         if orient == "right":
             pts = [(x,y), (x+w,y+ins), (x+w,y+h-ins), (x,y+h)]
@@ -1254,6 +1276,7 @@ class SvgDoc:
         result = anchors(x, y, w, h, pts, include_box=True)
         result["out"] = result[{"up":"top", "down":"bottom"}.get(orient, orient)]
         sz = self._calib_size(lbl_size)
+        port_color = _on_fill(fill, port_color, MUTED)
         if inputs:
             for i, (pos, lbl) in enumerate(inputs, 1):
                 result[f"in{i}"] = {"right": (x,pos), "left": (x+w,pos),
@@ -1268,15 +1291,19 @@ class SvgDoc:
                     self.txt(pos, y + h - 5, lbl, size=sz, weight=600, color=port_color, align="middle", mono=True, auto_scale=False)
         if _has_label(title):
             t_sz = self._calib_size(12)
-            if title_in or orient in ("down", "up"):
+            inside = title_in or orient in ("down", "up")
+            title_color = _on_fill(fill if inside else PAPER, title_color, TEXT)
+            if inside:
                 tx = x + w * (0.64 if orient == "right" else (0.36 if orient == "left" else 0.5))
                 ty = y + h / 2.0 + t_sz * 0.35
-                self.txt(tx, ty, title, size=t_sz, weight=self._module_weight, color=TEXT, align="middle", mono=not _has_cjk(title), auto_scale=False)
+                self.txt(tx, ty, title, size=t_sz, weight=self._module_weight, color=title_color, align="middle", mono=not _has_cjk(title), auto_scale=False)
             else:
-                self.txt(x + w / 2.0, y - 7, title, size=t_sz, weight=self._module_weight, color=TEXT, align="middle", mono=not _has_cjk(title), auto_scale=False)
+                self.txt(x + w / 2.0, y - 7, title, size=t_sz, weight=self._module_weight, color=title_color, align="middle", mono=not _has_cjk(title), auto_scale=False)
         return result
 
-    def alu(self, x, y, w, h, title="ALU", sub=None, fill=PAPER):
+    def alu(self, x, y, w, h, title="ALU", sub=None, fill=PAPER, *, tcol=None, scol=None):
+        tcol = _on_fill(fill, tcol)
+        scol = _on_fill(fill, scol, MUTED)
         sl = h * 0.17
         ny1, ny2 = y + h * 0.36, y + h * 0.64
         nx = x + w * 0.22
@@ -1286,11 +1313,11 @@ class SvgDoc:
         cx = x + w * 0.58
         if _has_label(sub):
             t_sz, s_sz = self._calib_size(14), self._calib_size(12)
-            self.txt(cx, y + h / 2.0 - 2, title, size=t_sz, weight=self._module_weight, color=INK, align="middle", mono=not _has_cjk(title), auto_scale=False)
-            self.txt(cx, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=MUTED, align="middle", auto_scale=False)
+            self.txt(cx, y + h / 2.0 - 2, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", mono=not _has_cjk(title), auto_scale=False)
+            self.txt(cx, y + h / 2.0 + s_sz + 3, sub, size=s_sz, weight=self._label_weight, color=scol, align="middle", auto_scale=False)
         else:
             t_sz = self._calib_size(13 if w < 56 else 15)
-            self.txt(cx, y + h / 2.0 + t_sz * 0.35, title, size=t_sz, weight=self._module_weight, color=INK, align="middle", mono=not _has_cjk(title), auto_scale=False)
+            self.txt(cx, y + h / 2.0 + t_sz * 0.35, title, size=t_sz, weight=self._module_weight, color=tcol, align="middle", mono=not _has_cjk(title), auto_scale=False)
         return anchors(x, y, w, h, pts, {"in1": ("left", .22), "in2": ("left", .78)}, include_box=True)
 
     def adder(self, x, y, w, h, label="+", sub=None):
@@ -1508,6 +1535,7 @@ class SvgDoc:
                 self.circle(self.bg, lx + 26, y, 2.3, fill=INK, stroke=INK, sw=0.5, role="legend")
                 self.txt(lx + 38, y + c_sz * 0.35, lbl, size=c_sz, color=MUTED, auto_scale=False)
             else:
-                self.wire(f"M{lx:.1f} {y:.1f} H{lx+28:.1f}", kind=st, arrow=True, layer=self.bg, role="legend")
+                directed = WIRE_STYLES.get(st, WIRE_STYLES["data"])[3] is not None
+                self.wire(f"M{lx:.1f} {y:.1f} H{lx+28:.1f}", kind=st, arrow=directed, layer=self.bg, role="legend")
                 self.txt(lx + 34, y + l_sz * 0.35, lbl, size=l_sz, weight=self._label_weight, color=col, auto_scale=False)
             lx += w_est

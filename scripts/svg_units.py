@@ -4,6 +4,7 @@ import math
 import re
 
 DEFAULT_MIN_PT = 6.0
+TEXT_CONTRAST_HINT = 4.0  # Screen legibility heuristic, shared by the kit and auditor.
 _NAMED_PAINTS = {
     "black": "#000", "silver": "#c0c0c0", "gray": "#808080", "white": "#fff",
     "maroon": "#800000", "red": "#f00", "purple": "#800080", "fuchsia": "#f0f",
@@ -22,8 +23,8 @@ _LENGTHS = {"x", "y", "cx", "cy", "r", "rx", "ry", "width", "height", "stroke-wi
             "x1", "y1", "x2", "y2"}
 
 
-def paint_luma(value):
-    """Approximate brightness of solid SVG colors on a 0–1 scale, or None if unresolved."""
+def paint_rgb(value):
+    """Resolve supported solid SVG paints to 0–255 sRGB channels."""
     raw = (value or "").strip().lower().replace("grey", "gray")
     raw = _NAMED_PAINTS.get(raw, raw)
     if re.fullmatch(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?", raw):
@@ -50,7 +51,27 @@ def paint_luma(value):
                 return None
             channels.append(max(0, min(n, 255)))
         r, g, b = channels
+    return r, g, b
+
+
+def paint_luma(value):
+    """Keep the original gamma-encoded brightness for monochrome export."""
+    rgb = paint_rgb(value)
+    if rgb is None:
+        return None
+    r, g, b = rgb
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+
+
+def contrast_ratio(first, second):
+    """Relative luminance contrast of two opaque sRGB triples."""
+    def luminance(rgb):
+        channels = (v / 255 for v in rgb)
+        linear = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in channels)
+        return sum(w * c for w, c in zip((.2126, .7152, .0722), linear))
+
+    low, high = sorted((luminance(first), luminance(second)))
+    return (high + .05) / (low + .05)
 
 
 def length(value):

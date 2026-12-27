@@ -17,7 +17,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  13. [PRINT-FONT]    Label size at `data-print-mm` below the configured minimum (default 6.0 pt)
  14. [ARROW-CAP]     Arrowed wire uses protruding square/round linecap or refX too close to tip
  15. [ARROW-CRAMPED] Fallback arrowhead (error) or lead-in below 14 px (warning)
- 16. [LOW-CONTRAST]  Warning for similar text and box colors
+ 16. [LOW-CONTRAST]  Low contrast between text and its visible background
  17. [PROSE-WARN]    Advisory warning for verbose prose sentences or footnote prefixes inside diagrams
  18. [INVALID-PATH]  Malformed path data, skipped without stopping the rest of the audit
  19. [TXT-NODE]      Part of an outside label crosses a node or covers an activation
@@ -48,11 +48,13 @@ PROSE_PREFIX_RE = re.compile(r"^(注|说明|提示|备注|Note)\s*[:：]", re.I)
 
 if __package__:
     from .svg_cli import configure_output
-    from .svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
+    from .svg_units import (DEFAULT_MIN_PT, TEXT_CONTRAST_HINT, apply, contrast_ratio, inverse,
+                            length, numbers, opacity, paint_rgb, visible_elements)
     from .svg_path import parse_path_subpaths
 else:
     from svg_cli import configure_output
-    from svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
+    from svg_units import (DEFAULT_MIN_PT, TEXT_CONTRAST_HINT, apply, contrast_ratio, inverse,
+                            length, numbers, opacity, paint_rgb, visible_elements)
     from svg_path import parse_path_subpaths
 
 
@@ -325,6 +327,31 @@ def prose_notes(labels, boxes, area):
     return notes
 
 
+def _blend(top, bottom, alpha):
+    return tuple(a * alpha + b * (1 - alpha) for a, b in zip(top, bottom))
+
+
+def _background_at(backgrounds, order, x, y):
+    """Composite translucent fills over the first opaque shape behind the label."""
+    overlays = []
+    for index, points, rgb, alpha in reversed(backgrounds):
+        if index >= order or not in_polygon(x, y, points):
+            continue
+        if rgb is None:
+            return None  # Pattern or unsupported paint obscures what is below.
+        if alpha >= 1:
+            break
+        overlays.append((rgb, alpha))
+    else:
+        # A mostly opaque label mask is a useful estimate even without a canvas.
+        if not overlays or overlays[-1][1] < .85:
+            return None
+        rgb, _ = overlays.pop()
+    for overlay, alpha in reversed(overlays):
+        rgb = _blend(overlay, rgb, alpha)
+    return rgb
+
+
 def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     tree = ET.parse(svg_path)
     root = tree.getroot()
@@ -389,9 +416,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     for order, (el, m) in enumerate(visible_elements(root, warnings)):
         tag = el.tag.split("}")[-1]
         role = el.attrib.get("data-role", "")
-        if role == "canvas-bg":
-            continue
         label = role or tag
+        fill = el.get("fill", "black").strip().lower()
+        alpha = opacity(el.get("fill-opacity", "1")) * opacity(el.get("opacity", "1"))
         if tag in ("line", "polyline"):
             if tag == "line":
                 coords = [float(el.get(k, 0)) for k in ("x1","y1","x2","y2")]
@@ -409,10 +436,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             rounded = rx > 0 and ry > 0
             pts = rounded_corners(m, x, y, w, h, rx, ry) if rounded else corners_of(m, x, y, w, h)
             x, y, w, h = bounds(pts)
-            check_canvas(label, (x, y, w, h))
+            if role != "canvas-bg":
+                check_canvas(label, (x, y, w, h))
             if role == "pill":
-                alpha = opacity(el.get("fill-opacity", "1")) * opacity(el.get("opacity", "1"))
-                fill = el.get("fill", "black").strip().lower()
                 if re.fullmatch(r"#[a-f0-9]{4}(?:[a-f0-9]{4})?", fill):
                     alpha *= int(fill[-2:] if len(fill) == 9 else fill[-1]*2, 16)/255
                 elif fill.startswith("rgba(") and fill.endswith(")"):
@@ -456,11 +482,16 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             rw, rh = float(el.get("rx", r)), float(el.get("ry", r))
             dx, dy = math.hypot(m[0]*rw, m[2]*rh), math.hypot(m[1]*rw, m[3]*rh)
             check_canvas(label, (center[0]-dx, center[1]-dy, 2*dx, 2*dy))
+            is_node = role == "node" or (tag == "circle" and role not in ("legend", "node_inner") and r * rx >= 10)
+            has_fill = role in ("", "node", "node_inner") and fill not in ("none", "transparent") and alpha
+            if is_node or has_fill:
+                pts = [apply(m, cx+rw*math.cos(i*math.pi/32), cy+rh*math.sin(i*math.pi/32))
+                       for i in range(64)]
+                if has_fill:
+                    backgrounds.append((order, pts, paint_rgb(fill), alpha))
             if tag == "ellipse" and role != "node":
                 continue
             if role == "node" and (tag == "ellipse" or abs(rx-ry) > 1e-6 or abs(m[0]*m[1]+m[2]*m[3]) > 1e-6):
-                angles = [i*math.pi/32 for i in range(64)]
-                pts = [apply(m, cx+rw*math.cos(a), cy+rh*math.sin(a)) for a in angles]
                 contours.append((order, role, pts))
                 polygons.append(pts)
                 rect_nodes.append((*bounds(pts), "polygon", pts))
@@ -471,10 +502,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 dots.append((cx, cy))
             elif role == "tap-dot":
                 tap_dots.append((cx, cy))
-            elif role == "node" or (role not in ("legend", "node_inner") and r >= 10):
+            elif is_node:
                 circle_nodes.append((cx, cy, r))
-                contours.append((order, "node", [(cx+r*math.cos(i*math.pi/32), cy+r*math.sin(i*math.pi/32))
-                                                 for i in range(64)]))
+                contours.append((order, "node", pts))
         elif tag == "path":
             if el.get("data-marker-points"):
                 coords = numbers(el.get("data-marker-points"))
@@ -530,7 +560,9 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             text_quads[order] = corners_of(m, bx, by, bw, bh)
             bx, by, bw, bh = bounds(text_quads[order])
             sz *= math.hypot(m[2], m[3])
-            texts.append((bx, by, bw, bh, txt, sz, order, el.get("fill")))
+            # Per-span inks need individual glyph positions, unavailable here.
+            ink = paint_rgb(fill) if tag == "text" and not len(el) and alpha else None
+            texts.append((bx, by, bw, bh, txt, sz, order, (ink, alpha)))
             if check_prose and role != "formula" and not {"math", "mono"}.intersection(el.get("class", "").split()):
                 prose_candidates.append(texts[-1])
 
@@ -538,10 +570,10 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             untagged.append((bounds(pts), pts))
 
         # Keep paint order separate from the rectangular overflow and spacing checks.
-        if (tag in ("rect", "polygon") and role in ("", "box", "table_hdr", "activation")
-                and el.get("fill") not in (None, "none", "transparent")
-                and opacity(el.get("fill-opacity", "1")) > 0):
-            backgrounds.append((order, pts, el.get("fill")))
+        if (tag in ("rect", "polygon") and role in ("", "box", "table_hdr", "activation", "pill",
+                                                     "canvas-bg", "group", "shade")
+                and fill not in ("none", "transparent") and alpha):
+            backgrounds.append((order, pts, paint_rgb(fill), alpha))
 
     flat_segs = []
     arrow_tips = []
@@ -877,13 +909,13 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 errors.append(f"  [TXT-OVERFLOW] '{s}' overflows box ({b[0]:.0f},{b[1]:.0f},{b[2]:.0f}x{b[3]:.0f})")
             elif min(bx-b[0], b[0]+b[2]-bx-bw, by-b[1], b[1]+b[3]-by-bh) < 1.5:
                 warnings.append(f"  [TXT-EDGE] '{s}' close to border @({b[0]:g},{b[1]:g})")
-        if order not in pills:
-            # The last painted contour behind this label wins, including nested boxes.
-            fill = next((paint for index, pts, paint in reversed(backgrounds)
-                         if index < order and in_polygon(tcx, tcy, pts)), None)
-            ink, bg = paint_luma(color), paint_luma(fill)
-            if ink is not None and bg is not None and abs(ink - bg) < 0.20:
-                warnings.append(f"  [LOW-CONTRAST] '{s}' has similar text and background colors ({color}, {fill})")
+        ink, alpha = color
+        if ink is not None:
+            bg = _background_at(backgrounds, order, tcx, tcy)
+            if bg is not None:
+                ratio = contrast_ratio(_blend(ink, bg, alpha), bg)
+                if ratio < TEXT_CONTRAST_HINT:
+                    warnings.append(f"  [LOW-CONTRAST] '{s}' text/background contrast ~{ratio:.2f}:1")
         corners = [(x + max(-2, min(2, tcx-x)), y + max(-2, min(2, tcy-y)))
                    for x, y in text_quads[order]]
         for cx, cy, r in circle_nodes:

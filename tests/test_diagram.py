@@ -293,6 +293,52 @@ class ComponentTests(unittest.TestCase):
                 self.assertEqual(labels, {"Key": PAPER, "Item": ink, "Reg": PAPER})
                 self.assertNotEqual(solid, ink)
 
+    def test_dark_component_labels_and_overrides(self):
+        from svg_kit import BLUE_SOLID, BLUE_BALANCED_TINT, TEXT
+        for family in ("classic", "balanced"):
+            doc = SvgDoc(blue=family)
+            doc.stage_box(55, 40, "ID", fill=BLUE_SOLID)
+            doc.chevron(100, 20, 100, 50, "Fetch", "IF", fill=BLUE_SOLID)
+            doc.alu(220, 20, 120, 70, sub="add", fill=BLUE_SOLID)
+            doc.mux(360, 30, 60, 80, [(50, "0")], title="outside", fill=BLUE_SOLID)
+            doc.mux(440, 30, 60, 80, title="inside", title_in=True, fill=BLUE_SOLID)
+            doc.bit_row(20, 150, 60, [(120, "7:0", "field", "value", BLUE_SOLID)])
+            doc.matrix(250, 150, 50, ["row"], ["col"], [["cell"]],
+                       shade_pred=lambda *args: True, shade_fill=BLUE_SOLID)
+            doc.stage_box(380, 190, "manual", fill=BLUE_SOLID, txt_color=BLUE_TINT)
+            doc.alu(440, 150, 120, 80, title="custom", fill=BLUE_SOLID, tcol=BLUE_TINT)
+            labels = {e.text: e.get("fill") for e in ET.fromstring(doc.to_svg()).findall("{*}text")}
+            for name in ("ID", "Fetch", "IF", "ALU", "add", "0", "inside", "field", "value", "cell"):
+                self.assertEqual(labels[name], PAPER, (family, name))
+            self.assertEqual(labels["outside"], TEXT)
+            self.assertEqual(labels["7:0"], MUTED)
+            expected = BLUE_TINT if family == "classic" else BLUE_BALANCED_TINT
+            self.assertEqual(labels["manual"], expected)
+            self.assertEqual(labels["custom"], expected)
+
+    def test_shared_array_edges_prefer_highlight(self):
+        doc = SvgDoc()
+        self.assertEqual(doc.array_strip(30, 30, 80, 40, [10, 20, 30], highlight={1: "blue"}),
+                         [70, 150, 230])
+        root = ET.fromstring(doc.to_svg())
+        cells = root.findall(".//*[@data-role='box']")
+        for x in (110, 190):
+            touching = [c for c in cells if x - float(c.get("x")) in (0, 80)]
+            self.assertEqual(touching[-1].get("stroke"), BLUE)
+        self.assertEqual([e.text for e in root.findall("{*}text")], ["10", "20", "30"])
+
+    def test_unknown_options_and_unsupported_arrowheads(self):
+        with self.assertWarnsRegex(UserWarning, "mode.*blackwhite"):
+            self.assertEqual(SvgDoc(mode="blackwhite").mode, "color")
+        with self.assertWarnsRegex(UserWarning, "font_profile.*paper"):
+            self.assertEqual(SvgDoc(font_profile="paper").font_profile, "sans")
+        for kind in ("bw_ref", "grid"):
+            doc = SvgDoc()
+            with self.assertWarnsRegex(UserWarning, "no arrowheads"):
+                doc.wire("M10 10 H90", kind=kind, arrow=True, arrow_start=True)
+            self.assertNotIn("data-tip-", doc.wires[0])
+            self.assertNotIn("marker-", doc.wires[0])
+
     def test_sequence_and_monochrome(self):
         doc = SvgDoc(mode="bw",font_profile="thesis")
         self.assertEqual(doc.lifeline(80,20,240,"A","Proxy")["top"], 64)
@@ -398,6 +444,32 @@ class AuditTests(unittest.TestCase):
         warnings = self.write('<rect x="10" y="10" width="150" height="80" fill="black" data-role="box"/>'
                               '<text x="40" y="50" fill="rgb(10,10,10)" font-size="14">X</text>')[1]
         self.assertIn("LOW-CONTRAST", str(warnings))
+
+    def test_contrast_on_canvas_pill_and_circle(self):
+        from svg_kit import BLUE_SOLID
+        doc = SvgDoc(550, 180)
+        doc.txt(40, 90, "canvas", color=PAPER)
+        doc.circle(doc.nodes, 205, 86, 42, fill=BLUE_SOLID, role="node")
+        doc.txt(205, 90, "circle", color=BLUE_SOLID, align="middle")
+        doc.txt(298, 90, "mask", color=PAPER, pill=True)
+        doc.stage_box(438, 86, "dark", fill=BLUE_SOLID, txt_color=INK)
+        doc.save(self.svg)
+        errors, warnings, *_ = audit_svg(self.svg)
+        self.assertFalse(errors)
+        self.assertEqual(len(warnings), 4)
+        for label in ("canvas", "circle", "mask", "dark"):
+            self.assertIn(f"[LOW-CONTRAST] '{label}'", str(warnings))
+        self.assertEqual(self.check()[0], 1)
+
+    def test_contrast_respects_paint_order_and_alpha(self):
+        backdrop = '<rect width="780" height="180" fill="black" data-role="canvas-bg"/>'
+        circle = '<g transform="translate(80 70)"><ellipse rx="60" ry="40" fill="#111" data-role="node"/></g>'
+        mask = '<rect x="55" y="45" width="50" height="40" data-role="pill" fill="white" fill-opacity=".94"/>'
+        label = '<text x="75" y="70" font-size="14" fill="#111">A</text>'
+        self.assertIn("LOW-CONTRAST", str(self.write(backdrop + circle + label)[1]))
+        self.assertFalse(self.write(backdrop + circle + mask + label)[1])
+        self.assertIn("LOW-CONTRAST", str(self.write(backdrop + circle + mask.replace(".94", ".05") + label)[1]))
+        self.assertFalse(self.write(backdrop + circle.replace("#111", "#fff") + label)[1])
 
     def test_contour_contrast(self):
         text = '<text x="80" y="64" font-size="16" fill="#222">A</text>'
