@@ -1,0 +1,9 @@
+# Optional LaTeX math
+
+For simple subscripts and superscripts, use [editable text](api.md#typography). Choose LaTeX for complex notation.
+
+- `doc.latex(x, y, source, size=16, color=TEXT, align="start", *, valign="baseline", display=True, engine="latex", preamble="", auto_scale=True, layer=None)` returns the ink bounds `x, y, w, h` and `baseline` in a dict. Horizontal alignment accepts `start`, `middle` or `end`. Vertical alignment accepts `baseline`, `top`, `middle` or `bottom`.
+- `doc.measure_latex(source, size=16, *, display=True, engine="latex", preamble="", auto_scale=True)` returns `(width, ascent, descent)`. Measurements and placement reuse the same in-memory outlines across sizes and colors.
+- Install `latex` or `xelatex`, `amsmath`, `amssymb` and `dvisvgm` locally. Use a math expression without outer delimiters. For multiple lines use a math-mode environment such as `aligned`. Set `display=False` for inline style. Choose `engine="xelatex"` for Unicode with suitable installed fonts. Use `preamble` for trusted package declarations and macros.
+- Only compile reviewed source and preambles. TeX runs locally with shell escape disabled and a timeout. This does not sandbox arbitrary TeX. Avoid commands that need external programs, document-level layout or driver specials. Missing tools or compilation failures are reported explicitly.
+- Each formula is a self-contained vector group. Its `data-latex`, `data-engine`, `data-display` and optional `data-preamble` retain the source settings. Edit the generator and regenerate to change symbols. Editing metadata alone does not redraw paths. The group moves and scales as a unit. Static checks use its stored bounds and nominal size, while the browser measures the rendered paths. Viewing and exporting a finished SVG require no TeX installation.

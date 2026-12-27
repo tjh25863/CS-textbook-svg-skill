@@ -8,18 +8,22 @@ Usage:
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import math
+import os
 from pathlib import Path
+import shutil
 import sys
 from tempfile import NamedTemporaryFile
 import xml.etree.ElementTree as ET
 
 
 if __package__:
+    from .svg_cli import configure_output
     from .audit_svg import occlusion_errors
     from .svg_units import length, numbers
 else:
+    from svg_cli import configure_output
     from audit_svg import occlusion_errors
     from svg_units import length, numbers
 
@@ -37,18 +41,30 @@ def fit_path(src, in_place=False):
 
 
 def _find_browser():
-    candidates = (
-        Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
-        Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
-        Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe"),
-        Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-        Path("/usr/bin/google-chrome"),
-        Path("/usr/bin/chromium"),
-        Path("/usr/bin/chromium-browser"),
-    )
-    for p in candidates:
-        if p.is_file():
-            return str(p)
+    candidates = []
+    if sys.platform == "win32":
+        for base in (os.getenv("PROGRAMFILES", "C:/Program Files"),
+                     os.getenv("PROGRAMFILES(X86)", "C:/Program Files (x86)"),
+                     os.getenv("LOCALAPPDATA")):
+            if base:
+                candidates.extend([Path(base) / "Google/Chrome/Application/chrome.exe",
+                                   Path(base) / "Microsoft/Edge/Application/msedge.exe"])
+    elif sys.platform == "darwin":
+        for base in (Path("/Applications"), Path.home() / "Applications"):
+            candidates.extend([base / "Google Chrome.app/Contents/MacOS/Google Chrome",
+                               base / "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"])
+    else:
+        candidates.extend(Path("/usr/bin") / name for name in
+                          ("google-chrome", "chromium", "chromium-browser"))
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    if sys.platform != "win32":
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                     "microsoft-edge", "microsoft-edge-stable"):
+            path = shutil.which(name)
+            if path:
+                return path
     return None
 
 
@@ -87,26 +103,31 @@ def _rewrite_svg_fit(svg_path, dest, bbox, pad=18.0):
             el.set("width", str(vw))
             el.set("height", str(vh))
             break
-    tmp = NamedTemporaryFile(dir=dest.parent, delete=False)
-    staged = Path(tmp.name)
-    try:
-        with tmp:
-            tree.write(tmp, encoding="utf-8", xml_declaration=False)
-        staged.replace(dest)
-    finally:
-        staged.unlink(missing_ok=True)
+    tree.write(dest, encoding="utf-8", xml_declaration=False)
     return vw, vh
 
 
-_CONTENT_BBOX_JS = """() => {
+_VISIBLE_JS = """() => {
     const svg = document.querySelector('svg');
     if (!svg) return null;
-    const els = [...svg.children].filter(el => {
-        const tag = el.tagName.toLowerCase();
-        if (['defs', 'style', 'title', 'desc'].includes(tag)) return false;
-        if (tag === 'rect' && el.getAttribute('data-role') === 'canvas-bg') return false;
-        return typeof el.getBBox === 'function';
-    });
+    function visibleElement(el) {
+        if (el.closest('defs,marker,pattern,clipPath,mask,symbol') ||
+            !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') return false;
+        for (; el; el = el.parentElement) {
+            const css = getComputedStyle(el);
+            if (css.display === 'none' || Number(css.opacity) === 0) return false;
+            if (el === svg) break;
+        }
+        return true;
+    }
+    const visible = selector => [...svg.querySelectorAll(selector)].filter(visibleElement);
+"""
+
+_CONTENT_BBOX_JS = _VISIBLE_JS + """
+    // A group bbox can include hidden descendants. Measure visible graphics
+    // individually, keeping text runs, reused symbols and foreign objects whole.
+    const els = visible('rect,circle,ellipse,line,polyline,polygon,path,text,image,use,foreignObject')
+        .filter(el => el.getAttribute('data-role') !== 'canvas-bg' && !el.parentElement.closest('foreignObject'));
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const el of els) {
         try {
@@ -126,8 +147,7 @@ _CONTENT_BBOX_JS = """() => {
         } catch (e) {}
     }
     // getBBox() omits SVG markers, including tips beyond retracted shafts.
-    for (const el of svg.querySelectorAll('path[data-marker-points]')) {
-        if (!el.getClientRects().length || el.closest('defs,marker,pattern,symbol')) continue;
+    for (const el of visible('path[data-marker-points]')) {
         const m = svg.getScreenCTM().inverse().multiply(el.getScreenCTM());
         for (const pair of el.getAttribute('data-marker-points').trim().split(' ')) {
             const [x,y] = pair.split(',').map(Number);
@@ -143,19 +163,9 @@ _CONTENT_BBOX_JS = """() => {
 }"""
 
 
-_DOM_CHECK_JS = """() => {
-    const svg = document.querySelector('svg');
+_DOM_CHECK_JS = _VISIBLE_JS + """
     const vb = svg.viewBox.baseVal;
     const [vx, vy, vw, vh] = vb.width ? [vb.x, vb.y, vb.width, vb.height] : [0, 0, innerWidth, innerHeight];
-    const visible = selector => [...svg.querySelectorAll(selector)].filter(el =>
-        !el.closest('defs,marker,pattern,clipPath,mask,symbol') && el.getClientRects().length &&
-        getComputedStyle(el).visibility === 'visible' && !hidden(el));
-    function hidden(el) {
-        for (; el && el !== svg; el = el.parentElement) {
-            if (Number(getComputedStyle(el).opacity) === 0) return true;
-        }
-        return false;
-    }
     const root = svg.getScreenCTM().inverse();
     const matrix = el => DOMMatrix.fromMatrix(root.multiply(el.getScreenCTM()));
     function frame(el) {
@@ -304,13 +314,14 @@ def browser_session():
 def render_batch(
     svg_items, scale=2, check_dom=True, allow_overlap=False,
     export_pdf=False, export_gray=False, auto_fit=False, fit_pad=18.0, in_place=False,
+    *, _stage_dir=None,
 ):
     """Render SVGs to PNG (and optional PDF / grayscale PNG) with real DOM verification."""
     if scale <= 0 or fit_pad < 0:
         raise ValueError("Use positive --scale and nonnegative --pad.")
     issues = []
     outputs = []
-    with browser_session() as browser:
+    with browser_session() as browser, ExitStack() as cleanup:
         context = browser.new_context(device_scale_factor=scale)
         page = context.new_page()
         for item in svg_items:
@@ -324,18 +335,24 @@ def render_batch(
             page.goto(svg_p.as_uri(), wait_until="load")
             page.evaluate("document.fonts.ready")
 
+            # check.py stages the entire output set until the static audit passes.
+            output = svg_p if _stage_dir is None else _stage_dir / svg_p.name
             content_bb = page.evaluate(_CONTENT_BBOX_JS)
             if auto_fit and not content_bb:
                 raise ValueError(f"Cannot fit {svg_p.name}: no measurable content")
             if content_bb:
                 if auto_fit:
-                    dest = fit_path(svg_p, in_place)
-                    w, h = _rewrite_svg_fit(svg_p, dest, content_bb, pad=fit_pad)
-                    svg_p = dest
+                    output = fit_path(output, in_place)
+                    # Load the candidate beside the source, preserving relative references.
+                    with NamedTemporaryFile(dir=svg_p.parent, suffix=".svg", delete=False) as tmp:
+                        fitted = Path(tmp.name)
+                    cleanup.callback(fitted.unlink, missing_ok=True)
+                    w, h = _rewrite_svg_fit(svg_p, fitted, content_bb, pad=fit_pad)
+                    svg_p = fitted
                     page.set_viewport_size({"width": w, "height": h})
                     page.goto(svg_p.as_uri(), wait_until="load")
                     page.evaluate("document.fonts.ready")
-                    print(f"[FIT] {svg_p.name} -> {w}x{h} (pad={fit_pad:g}px)")
+                    print(f"[FIT] {output.name} -> {w}x{h} (pad={fit_pad:g}px)")
                 else:
                     sug_h = int(math.ceil(content_bb["y"] + content_bb["height"] + fit_pad))
                     if h - sug_h > 40:
@@ -345,12 +362,17 @@ def render_batch(
                 review = page.evaluate(_DOM_CHECK_JS)
                 problems = review.pop("errs") + occlusion_errors(**review)
                 if problems:
-                    issues.append(f"{svg_p.name}: " + "; ".join(problems))
+                    issues.append(f"{output.name}: " + "; ".join(problems))
+                    if not allow_overlap and _stage_dir is None:
+                        continue
 
+            if auto_fit:
+                fitted.replace(output)
+            svg_p = output
             png_p = svg_p.with_suffix(".png")
             page.screenshot(path=str(png_p))
             outputs.append(png_p)
-            print(f"[PNG] {png_p} ({w}x{h} @{scale}x)")
+            print(f"[PNG] {png_p.name if _stage_dir else png_p} ({w}x{h} @{scale}x)")
 
             if export_pdf:
                 pdf_p = svg_p.with_suffix(".pdf")
@@ -362,14 +384,14 @@ def render_batch(
                     margin={"top": "0px", "right": "0px", "bottom": "0px", "left": "0px"},
                 )
                 outputs.append(pdf_p)
-                print(f"[PDF] {pdf_p} ({w}x{h}px, embedded fonts)")
+                print(f"[PDF] {pdf_p.name if _stage_dir else pdf_p} ({w}x{h}px, embedded fonts)")
 
             if export_gray:
                 gray_p = svg_p.with_name(svg_p.stem + "_gray.png")
                 page.evaluate("document.documentElement.style.filter = 'grayscale(1)'")
                 page.screenshot(path=str(gray_p))
                 outputs.append(gray_p)
-                print(f"[GRAY] {gray_p}")
+                print(f"[GRAY] {gray_p.name if _stage_dir else gray_p}")
 
         context.close()
     if issues:
@@ -404,4 +426,5 @@ def main():
 
 
 if __name__ == "__main__":
+    configure_output()
     main()

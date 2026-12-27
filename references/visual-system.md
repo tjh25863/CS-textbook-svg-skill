@@ -4,8 +4,12 @@
 
 Prefer the named colors and styles in [svg_kit.py](../scripts/svg_kit.py). The roles below are suggestions. Choose meanings that fit the subject and keep them consistent across related figures. Set the colors and component styles explicitly. Changing `mode` from `color` to `semantic` alone leaves the drawing unchanged. `bw` converts supported paints to grayscale on export.
 
+Start with one accent for the main relationship. Repeat it at the source, along the path and at the destination where that helps tracing. Use the dark color for small text, contours and arrows. Use pale fills sparingly, especially on large panels. Add another hue when readers need to distinguish a different relationship.
+
 ### `color` — Dual-Accent Textbook
 Best for system/hardware architectures, microarchitecture, lookup tables + logic, OS/network subsystems, FSMs, flowcharts and protocol frames.
+
+For emphasis in a limited palette such as black, blue and red, start with classic blue (`#1d4ed8`) on a near-white fill (`#f8faff`). Keep ordinary blocks neutral. Elsewhere, choose by visual weight. Balanced blue (`#24629c`) can sit more quietly alongside other accents. Match existing figures when extending a series. Set [`blue` on the document](api.md#1-constructor--export) to coordinate labels, highlights, lines and arrows.
 
 | Token | Hex | Visual Role |
 | :--- | :--- | :--- |
@@ -17,19 +21,18 @@ Best for system/hardware architectures, microarchitecture, lookup tables + logic
 | `BORDER` / `GRID` | `#cbd5e1` | Subtle internal block dividers and dashed timeline grids |
 | `SURFACE` / `SURFACE_ALT` | `#fafafa` / `#f4f4f5` | Peripheral side panels, neutral registers, secondary offset fields |
 | `HDR_DARK` / `HDR_BG` | `#3f3f46` / `#e5e7eb` | Flexible table/register header fills: medium charcoal `HDR_DARK` (or `TEXT`/`INK`) for crisp hardware anchors; light gray `HDR_BG` for dense or multi-table layouts |
-| `BLUE` / `BLUE_SOFT` / `BLUE_TINT` / `BLUE_MID` | `#1d4ed8` / `#f8faff` / `#e8f0fe` / `#dbeafe` | Two complementary roles: (1) focus/selection fills & borders, (2) dashed control/index wires (`ctrl`). Use whisper-light `BLUE_SOFT` for airy bordered focus blocks and panels; use `BLUE_TINT` when an unbordered highlight (selected table row, bitfield, overlap strip) needs clearer visibility; reserve `BLUE_MID` for a stronger step in an ordered scale |
-| `RED` / `RED_SOFT` / `RED_MID` | `#b91c1c` / `#fef2f2` / `#fecaca` | Feedback/writeback/refill/redirect paths (`fwd` dash-dot), hazards, alerts or removed items. Prefer neutral ink for routine labels and MUX port indices. |
+| `BLUE` / `BLUE_SOFT` / `BLUE_TINT` / `BLUE_MID` | `#1d4ed8` / `#f8faff` / `#e8f0fe` / `#dbeafe` | Classic blue (default). Use `BLUE` for emphasis, borders and control wires, `BLUE_SOFT` for bordered blocks, `BLUE_TINT` for selected rows and fields, and `BLUE_MID` for a stronger step in an ordered scale. |
+| `BLUE_BALANCED` / `BLUE_SOFT` / `BLUE_BALANCED_TINT` / `BLUE_BALANCED_MID` | `#24629c` / `#f8faff` / `#e0edf8` / `#c8dff3` | The same roles with `blue="balanced"`. Both blues share the lightest panel fill. |
+| `RED` / `RED_SOFT` / `RED_MID` | `#aa373e` / `#fdeeee` / `#f6d6d6` | Feedback/writeback/refill/redirect paths (`fwd` dash-dot), hazards, alerts or removed items. Prefer neutral ink for routine labels and MUX port indices. |
 
-> Choose flexibly among `BLUE_SOFT` vs `BLUE_TINT` and `HDR_DARK`/`TEXT`/`INK` vs `HDR_BG` based on the figure’s density and visual weight; keep choices consistent within a figure and across sibling figures. Structural logic gates (`cmp_circle`, `and_gate`) and flowchart decisions (`diamond`) default to neutral (`kind="hw"`).
-
-Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed or dash-dot stroke carries a specific meaning.
+Logic gates and flowchart decisions default to neutral. Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed or dash-dot stroke carries a specific meaning.
 
 | Wire `kind` | Color | Stroke Width | Dash Pattern | Semantic Meaning |
 | :--- | :--- | :--- | :--- | :--- |
 | `"heavy"` | `#111111` | `2.15` | solid | Main data path / primary bus |
 | `"data"` | `#111111` | `1.65` | solid | Secondary data / address / normal transition |
-| `"ctrl"` | `#1d4ed8` | `1.55` | `6 4` | Control / enable / index / condition-true signal |
-| `"fwd"` | `#b91c1c` | `1.75` | `9 3 2 3` | Writeback / feedback / refill / redirect (macro architecture) |
+| `"ctrl"` | `BLUE` or `BLUE_BALANCED` | `1.55` | `6 4` | Control / enable / index / condition-true signal |
+| `"fwd"` | `#aa373e` | `1.75` | `9 3 2 3` | Writeback / feedback / refill / redirect (macro architecture) |
 | `"aux"` | `#525252` | `1.35` | solid | Timeline axis / auxiliary pointer |
 | `"grid"` | `#cbd5e1` | `0.95` | `3 3` | Background cycle/slot guide lines |
 
@@ -37,14 +40,14 @@ Use `blue` and `red` for solid accent wires. Use `ctrl` and `fwd` when a dashed 
 
 ### `semantic` — Dependency and timeline colors
 
-These hues can distinguish dependency chains, participants or event types. Choose one encoding per figure. Use dark ink for arrows and text, and a lighter fill of the same hue for related regions.
+These hues can distinguish dependency chains, participants or event types. Give each hue a consistent meaning. Use dark ink for arrows and text, and a lighter fill of the same hue for related regions. Shape, position or line style can distinguish a second relationship without adding more colors.
 
 | Track | Pastel Fill | Matching Dark Ink | Possible uses |
 | :--- | :--- | :--- | :--- |
-| **Pine Green** | `#dcf3e5` (`GREEN_SOFT`) | `#15803d` (`GREEN`) | Forwarding, hit, valid entry |
-| **Teal Cyan** | `#dcf2f6` (`CYAN_SOFT`) | `#0e7490` (`CYAN`) | Another stream, read phase |
-| **Warm Amber** | `#fef0c7` (`AMBER_SOFT`) | `#b45309` (`AMBER`) | Stall, miss, contention |
-| **Neutral Void** | `#f4f4f5` (`VOID_BG`) | `#475569` (`VOID_TXT`), border `#64748b` dashed | Bubble, flush, idle slot, evicted/invalid entry |
+| **Pine Green** | `#e3f3e1` (`GREEN_SOFT`) | `#357343` (`GREEN`) | Forwarding, hit, valid entry |
+| **Teal Cyan** | `#d9f2f3` (`CYAN_SOFT`) | `#007077` (`CYAN`) | Another stream, read phase |
+| **Warm Amber** | `#fff0d1` (`AMBER_SOFT`) | `#9c550b` (`AMBER`) | Stall, miss, contention |
+| **Neutral Void** | `#f4f4f5` (`VOID_BG`) | `#475569` (`VOID_TXT`), dashed border `#64748b` (`VOID_BR`) | Bubble, flush, idle slot, evicted/invalid entry |
 
 When readers need to match operands across instructions, `rich_txt` can emphasize the producer and underline its consumers. Keep the convention consistent and avoid assigning colors or text styles without a distinct meaning.
 
@@ -88,7 +91,8 @@ The kit estimates type size from the viewBox width and `print_mm` (default 150 m
 
 ## 3. Spacing and connections
 
-- Leave margins appropriate to the content and space between parallel lines for any labels, bends and arrowheads. Check compact cells for descenders and long names.
+- Let spacing reflect the relationships. Keep related items close, leave clearer gaps between groups and reserve space for bends, labels and arrowheads. In a grid, size symbols independently of the cell so that paths can pass between them.
+- Check which elements attract attention first at reduced size. If headers, grids or repeated outlines dominate the main path, lighten them or remove unnecessary borders. Check compact cells for descenders and long names.
 - Try moving a label or changing the route before adding a background. `pill=True` can keep a label legible over a grid or lifeline. Avoid hiding a signal, crossing, junction, activation or node boundary.
 - For circular nodes, pass centers to `edge()` and start with each node's radius as its own trim distance. Adjust for the stroke and check the actual arrow tip. For structural blocks, use contour anchors or ports.
 - A sharp bend with less than 14 drawing units of lead-in to the arrow tip can trigger an `ARROW-CRAMPED` warning, which fails `--strict`. A fallback head on a very short segment is an error.

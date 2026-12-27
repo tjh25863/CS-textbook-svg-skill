@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -55,6 +56,20 @@ class PathTests(unittest.TestCase):
 
 
 class ComponentTests(unittest.TestCase):
+    def test_stage_typography_with_status(self):
+        for profile in ("sans", "thesis"):
+            doc = SvgDoc(640, 200, font_profile=profile)
+            for row, draw in enumerate((doc.stage_box, doc.split_cell)):
+                for i, label in enumerate(("ID", "ID 停", "IF", "IF 停", "MEM", "MEM 等待", "暂停")):
+                    draw(45 + i*90, 30 + row*60, label, w=84)
+                draw(45 + row*90, 150, "ID 停", w=84, label_size=14, mono=False)
+            labels = ET.fromstring(doc.to_svg()).findall("{*}text")
+            for t in labels:
+                with self.subTest(profile=profile, label=t.text, x=t.get("x"), y=t.get("y")):
+                    override = float(t.get("y")) > 120
+                    self.assertEqual(float(t.get("font-size")), 14 if override else 12.5)
+                    self.assertEqual(t.get("class") == "mono", not override and t.text != "暂停")
+
     def test_inset_outline_and_reserved_ports(self):
         doc = SvgDoc()
         for key in ("x", "y", "w", "h", "top", "bottom", "left", "right"):
@@ -168,6 +183,22 @@ class ComponentTests(unittest.TestCase):
         doc.ortho_wire([(30,30), (130,60)])
         self.assertEqual(len(doc.wires), 2)
 
+    def test_builtin_label_language(self):
+        for lang, expected in (("zh", ("时钟周期", "无点交叉 / 实心相连")),
+                               ("en", ("Clock cycle", "Crossing / Junction"))):
+            doc = SvgDoc(lang=lang)
+            doc.time_grid(100, 50, 3, 60, 100)
+            doc.legend_bar([], show_cross=True)
+            labels = [el.text for el in ET.fromstring(doc.to_svg()).findall("{*}text")]
+            self.assertEqual(labels, [expected[0], "C1", "C2", "C3", expected[1]])
+        doc = SvgDoc(lang="en")
+        doc.time_grid(100, 50, 1, 60, 100, axis_label=None)
+        doc.legend_bar([], show_cross=True, cross_label="Cross / Join")
+        self.assertEqual([e.text for e in ET.fromstring(doc.to_svg()).findall("{*}text")],
+                         ["C1", "Cross / Join"])
+        with self.assertRaises(ValueError):
+            SvgDoc(lang="unknown")
+
     def test_legend_and_highlight(self):
         doc = SvgDoc(font_profile="thesis")
         doc.legend_bar([],show_cross=True,cross_label="Cross / Join")
@@ -177,6 +208,43 @@ class ComponentTests(unittest.TestCase):
         self.assertIn("Cross / Join", labels)
         self.assertEqual(labels["Value"].get("font-weight"), "700")
         self.assertEqual(labels["Value"].get("fill"), BLUE)
+
+    def test_blue_choice_is_local_to_each_document(self):
+        from svg_kit import BLUE_MID, BLUE_CLASSIC, BLUE_BALANCED, RED
+
+        def draw(**opts):
+            doc = SvgDoc(title=BLUE, **opts)
+            doc.table_block(10, 40, [(80, "Key")], [["Value"]], highlight_rows={0: (BLUE_TINT, BLUE)})
+            doc.ortho_wire([(90, 83), (155, 83)], kind="ctrl", start_dot=True)
+            doc.rect(doc.nodes, 155, 62, 60, 42, fill=BLUE_MID, stroke=RED)
+            doc.block(260, 62, 100, 42, "Focus", kind="blue")
+            return doc.to_svg()
+
+        original = draw()
+        self.assertEqual((BLUE, BLUE_CLASSIC, BLUE_BALANCED), ("#1d4ed8", "#1d4ed8", "#24629c"))
+        for opts, ink, tint, mid, hatch in [
+            ({}, BLUE_CLASSIC, "#e8f0fe", "#dbeafe", "#bfdbfe"),
+            ({"blue": "balanced"}, BLUE_BALANCED, "#e0edf8", "#c8dff3", "#abcce8"),
+        ]:
+            root = ET.fromstring(draw(**opts))
+            self.assertEqual(root.find("{*}title").text, BLUE)
+            self.assertEqual(root.find(f"{{*}}rect[@stroke='{ink}']").get("fill"), "#f8faff")
+            self.assertEqual(next(t for t in root.findall("{*}text") if t.text == "Value").get("fill"), ink)
+            self.assertEqual(root.find(".//*[@data-role='box']").get("fill"), tint)
+            self.assertEqual(root.find(f".//*[@stroke='{RED}']").get("fill"), mid)
+            self.assertEqual(root.find(".//*[@data-role='wire-ctrl']").get("stroke"), ink)
+            self.assertEqual(root.find(".//*[@data-role='tap-dot']").get("fill"), ink)
+            for marker in ("arr-blue", "arr-blue-rev"):
+                self.assertEqual(root.find(f".//*[@id='{marker}']/{{*}}path").get("fill"), ink)
+            pattern = root.find(".//*[@id='hatch-blue']")
+            self.assertEqual(pattern.find("{*}rect").get("fill"), BLUE_SOFT)
+            self.assertEqual(pattern.find("{*}line").get("stroke"), hatch)
+        self.assertEqual(original, draw(blue="classic"))
+        self.assertEqual(draw(blue="balanced"), draw(blue="textbook"))
+        self.assertEqual(draw(mode="bw"), draw(mode="bw", blue="balanced"))
+        self.assertEqual(draw(blue="balanced"), draw(blue="balanced", mode="semantic"))
+        with self.assertRaises(ValueError):
+            SvgDoc(blue="unknown")
 
     def test_sequence_and_monochrome(self):
         doc = SvgDoc(mode="bw",font_profile="thesis")
@@ -361,6 +429,93 @@ class AuditTests(unittest.TestCase):
         doc.save(self.svg)
         self.assertIn("PILL-ARROW", str(audit_svg(self.svg)[0]))
 
+    def test_wire_crosses_arrow_base(self):
+        for at_start, x in ((False, 174), (True, 26), (False, 180)):
+            doc = SvgDoc(240, 160)
+            doc.wire("M20 50H180", arrow_start=at_start)
+            doc.wire(f"M{x} 20V110")
+            doc.save(self.svg)
+            self.assertIn("WIRE-ARROW", str(audit_svg(self.svg)[0]))
+        doc = SvgDoc(240, 160)
+        doc.wire("M20 50H180")
+        doc.wire("M170 20V110")
+        doc.wire("M174 20V110", kind="grid", arrow=False)
+        doc.save(self.svg)
+        self.assertFalse(audit_svg(self.svg)[0])
+
+    def test_node_overlap_and_containment(self):
+        doc = SvgDoc(300, 150)
+        doc.block(20, 35, 140, 60, "A")
+        doc.block(140, 35, 140, 60, "B")
+        doc.save(self.svg)
+        errors, warnings, *_ = audit_svg(self.svg)
+        self.assertFalse(errors)
+        self.assertIn("NODE-NODE", str(warnings))
+        self.assertEqual(self.check()[0], 1)
+        circle = '<circle data-role="node" cx="100" cy="60" r="30"/>'
+        self.assertIn("NODE-NODE", str(self.write(circle +
+            '<polygon data-role="box" points="110,50 180,20 180,80"/>')[1]))
+        for body in (
+            '<rect data-role="box" x="20" width="140" height="120"/>',
+            '<rect data-role="box" x="130" width="60" height="120"/>',
+            '<rect data-role="box" x="120" y="80" width="60" height="50" rx="20"/>',
+            '<rect data-role="group" x="100" width="140" height="120"/>',
+            '<rect data-role="activation" x="90" width="12" height="120"/>',
+        ):
+            self.assertNotIn("NODE-NODE", str(self.write(circle + body)[1]))
+        doc = SvgDoc(300, 150)
+        doc.table_block(20, 20, [(60, "A"), (60, "B")], [(0, 1), (2, 3)])
+        doc.save(self.svg)
+        self.assertEqual(audit_svg(self.svg)[:2], ([], []))
+
+    def test_split_trunk_junction(self):
+        for split in (True, False):
+            doc = SvgDoc(300, 150)
+            doc.block(10, 40, 60, 40, "A")
+            doc.block(230, 40, 60, 40, "B")
+            if split:
+                doc.wire("M70 60H150", arrow=False)
+                doc.wire("M150 60H230")
+            else:
+                doc.wire("M70 60H230")
+            doc.wire("M150 60V120")
+            doc.save(self.svg)
+            self.assertEqual(str(audit_svg(self.svg)[0]).count("T-NO-DOT"), 1)
+            doc.dot(150, 60)
+            doc.save(self.svg)
+            self.assertFalse(audit_svg(self.svg)[0])
+        doc = SvgDoc(300, 150)
+        doc.wire("M70 60H230")
+        doc.wire("M150 20V120")
+        doc.save(self.svg)
+        self.assertFalse(audit_svg(self.svg)[0])
+
+    def test_flowchart_merge_keeps_collision_checks(self):
+        doc = SvgDoc(300, 150)
+        doc.ortho_wire([(60, 60), (230, 60)], role="wire-flow")
+        doc.ortho_wire([(150, 60), (150, 120)], role="wire-flow")
+        doc.save(self.svg)
+        self.assertEqual(audit_svg(self.svg)[:2], ([], []))
+        doc.block(120, 80, 60, 30, "A")
+        doc.save(self.svg)
+        self.assertIn("WIRE-NODE", str(audit_svg(self.svg)[0]))
+
+    def test_edge_label_auto_offset(self):
+        for start, end, bend in (((40, 80), (260, 80), 0), ((260, 80), (40, 80), 0),
+                                 ((40, 25), (260, 140), 0), ((130, 20), (130, 140), 0),
+                                 ((40, 80), (260, 80), .25), ((40, 80), (260, 80), -.25),
+                                 ((40, 8), (260, 8), 0)):
+            doc = SvgDoc(300, 160)
+            doc.edge(start, end, bend=bend, label="hit", label_pill=True)
+            doc.save(self.svg)
+            self.assertEqual(audit_svg(self.svg)[:2], ([], []), (start, end, bend))
+        doc = SvgDoc(300, 160)
+        doc.edge((40, 80), (260, 80), label=0)
+        doc.save(self.svg)
+        self.assertFalse(audit_svg(self.svg)[0])
+        doc.edge((40, 120), (260, 120), label="X", label_offset=(0, 0))
+        self.assertEqual(ET.fromstring(doc.texts[-1]).get("y"), "120.0")
+
     def test_parallel_arrowheads(self):
         for gap in (4, 8):
             doc = SvgDoc(240,160)
@@ -436,6 +591,88 @@ class AuditTests(unittest.TestCase):
         for code in ("TXT-NODE","PILL-NODE","PILL-ARROW"):
             self.assertIn(f"[{code}]", str(error.exception))
         self.assertNotIn("grid.svg", str(error.exception))
+
+    def test_external_generator_imports_and_console_encoding(self):
+        folder = self.svg.parent
+        modules = folder / "shared modules"
+        modules.mkdir()
+        (modules / "project_labels.py").write_text('TITLE = "中文⋮∞"\n', encoding="utf8")
+        script = folder / "绘图 script.py"
+        script.write_text(
+            "import sys\nfrom svg_kit import SvgDoc\nfrom project_labels import TITLE\n"
+            "doc = SvgDoc()\ndoc.txt(40, 50, TITLE)\ndoc.save(sys.argv[1])\nprint(TITLE)\n",
+            encoding="utf8")
+        for codec in ("cp1252", "cp936", "utf-8"):
+            env = dict(os.environ, PYTHONPATH=str(modules), PYTHONIOENCODING=codec+":strict")
+            run = subprocess.run([sys.executable, str(SCRIPTS/"check.py"), str(script),
+                                  str(self.svg), "--skip-render", "--strict"],
+                                 cwd=folder, env=env, capture_output=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("中文⋮∞".encode(codec, errors="backslashreplace"), run.stdout)
+            self.assertIn("中文⋮∞", self.svg.read_text(encoding="utf8"))
+            self.svg.write_text('<svg><text x="0" y="0">中文⋮∞</text></svg>', encoding="utf8")
+            run = subprocess.run([sys.executable, str(SCRIPTS/"audit_svg.py"), str(self.svg)],
+                                 cwd=folder, env=env, capture_output=True)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn(b"[OUT-CANVAS]", run.stdout)
+            self.assertNotIn(b"UnicodeEncodeError", run.stderr)
+
+    def test_browser_discovery(self):
+        import render_svg
+        base = self.svg.parent
+        exe = base / "Google/Chrome/Application/chrome.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch(mode=0o755)
+        folders = {"PROGRAMFILES": str(base / "system"), "PROGRAMFILES(X86)": str(base / "x86"),
+                   "LOCALAPPDATA": str(base)}
+        with patch.object(sys, "platform", "win32"), patch.dict(os.environ, folders):
+            self.assertEqual(render_svg._find_browser(), str(exe))
+        for platform in ("darwin", "linux"):
+            with patch.object(sys, "platform", platform), patch.object(Path, "is_file", return_value=False), \
+                    patch.object(render_svg.shutil, "which", side_effect=lambda name:
+                                 "/opt/chromium" if name == "chromium" else None):
+                self.assertEqual(render_svg._find_browser(), "/opt/chromium")
+
+    def test_generator_publish_after_audit(self):
+        script = self.svg.with_suffix(".py")
+        self.svg.write_text("previous", encoding="utf8")
+        cmd = [sys.executable, str(SCRIPTS/"check.py"), str(script), "--skip-render", "--strict"]
+        for x, flags, code in ((800, [], 1), (10, ["--pdf"], 2), (10, [], 0)):
+            script.write_text("import sys, pathlib\npathlib.Path(sys.argv[1]).write_text("
+                              f"'<svg width=\"100\" height=\"80\"><text x=\"{x}\" y=\"40\">X</text></svg>')",
+                              encoding="utf8")
+            result = subprocess.run(cmd + flags, capture_output=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertEqual(self.svg.read_text() == "previous", code != 0)
+        self.assertEqual(ET.parse(self.svg).getroot().tag, "svg")
+        fresh = self.svg.with_name("fresh.svg")
+        result = subprocess.run(cmd[:3] + [str(fresh), "--skip-render", "--pdf"], capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(fresh.read_bytes(), self.svg.read_bytes())
+
+    @unittest.skipUnless(os.getenv("SVG_BROWSER_TESTS") == "1", "optional Playwright test")
+    def test_fit_hidden_and_protected_exports(self):
+        from render_svg import render_batch
+        self.write('<g transform="translate(20,5)"><rect width="140" height="60"/>'
+                   '<g opacity="0.0"><path d="M550 10H650" data-marker-points="650,10 644,8 644,12"/></g>'
+                   '<rect visibility="hidden" x="700" width="40" height="80"/></g>')
+        render_batch([self.svg], auto_fit=True)
+        fitted = self.svg.with_name("input_fit.svg")
+        self.assertEqual(ET.parse(fitted).getroot().get("width"), "176")
+        self.write('<text x="40" y="30">A</text><text x="40" y="30">B</text>')
+        files = [self.svg, fitted]
+        for svg in [self.svg, fitted]:
+            for suffix in (".png", ".pdf"):
+                out = svg.with_suffix(suffix)
+                out.write_bytes(b"previous")
+                files.append(out)
+        original = {p: p.read_bytes() for p in files}
+        for flags in ([], ["--in-place"]):
+            result = subprocess.run([sys.executable, str(SCRIPTS/"check.py"), str(self.svg),
+                                     "--fit", "--pdf", *flags], capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(b"FAIL-DOM", result.stderr)
+            self.assertEqual({p: p.read_bytes() for p in files}, original)
 
     def test_bad_path_keeps_auditing(self):
         errors, _, minimum, _ = self.write(

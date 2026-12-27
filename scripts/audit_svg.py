@@ -9,7 +9,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
   5. [WIRE-OVERLAP]  Collinear / nearly-coincident overlapping wire segments (H, V, or diagonal)
   6. [WIRE-ARROW]    Another wire passing through / obscuring an arrowhead
   7. [DOT-BAD]       Junction dot with < 3 outgoing rays, hitting arrowhead, or sitting on node edge
-  8. [T-NO-DOT]      Wire terminating on interior of another wire without a junction dot
+  8. [T-NO-DOT]      Missing dot at a wire junction with three or more branches
   9. [WIRE-STUB]     Dangling non-arrow trunk wire endpoint floating in empty space
  10. [CLK-HIT]       Non-control wire or text colliding with a clock triangle
  11. [OUT-CANVAS]    Visible geometry extending outside the SVG viewBox
@@ -30,6 +30,7 @@ Geometry and legibility checks for kit-generated SVGs. Strict mode promotes warn
  26. [ARROW-GAP]     An arrow may stop short of a nearby node (note)
  27. [TAP-SOURCE]    A tap lacks a nearby node or second wire (note)
  28. [UNTAGGED]      Wire crosses an unclassified shape (note)
+ 29. [NODE-NODE]     Node contours partially overlap (warning)
 
 Usage:
   python audit_svg.py path/to/fig.svg [more.svg ...] [--min-pt 6.0] [--strict]
@@ -46,9 +47,11 @@ PROSE_PREFIX_RE = re.compile(r"^(注|说明|提示|备注|Note)\s*[:：]", re.I)
 
 
 if __package__:
+    from .svg_cli import configure_output
     from .svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
     from .svg_path import parse_path_subpaths
 else:
+    from svg_cli import configure_output
     from svg_units import DEFAULT_MIN_PT, apply, inverse, length, numbers, opacity, paint_luma, visible_elements
     from svg_path import parse_path_subpaths
 
@@ -180,17 +183,35 @@ def in_polygon(x, y, pts):
     return inside
 
 
-def crosses_polygon(x1, y1, x2, y2, pts):
+def crosses_polygon(x1, y1, x2, y2, pts, inset=2.5):
     # Sample only candidate segments whose bounds already intersect the shape.
     steps = max(2, math.ceil(math.hypot(x2 - x1, y2 - y1) / 2))
     for i in range(1, steps):
         x = x1 + (x2 - x1) * i / steps
         y = y1 + (y2 - y1) * i / steps
         if in_polygon(x, y, pts) and all(
-            pt_to_seg_dist_and_t(x, y, *p, *pts[j - 1])[0] > 2.5 for j, p in enumerate(pts)
+            pt_to_seg_dist_and_t(x, y, *p, *pts[j - 1])[0] > inset for j, p in enumerate(pts)
         ):
             return True
     return False
+
+
+def partial_node_overlaps(contours):
+    """Look for mutual boundary intrusion, allowing nesting and shared edges."""
+    def enters(a, b):
+        return any(crosses_polygon(*p, *a[j-1], b, inset=1) for j, p in enumerate(a))
+
+    seen = []
+    for _, role, pts in contours:
+        # Activation intervals may nest or overlap. Panels are not nodes.
+        if role == "activation" or len(pts) < 3:
+            continue
+        box = bounds(pts)
+        for other, old in seen:
+            if rect_overlap(box, old, pad=1) and enters(pts, other) and enters(other, pts):
+                yield (f"  [NODE-NODE] Check overlap of {role} @({box[0]:g},{box[1]:g}) "
+                       f"and node @({old[0]:g},{old[1]:g})")
+        seen.append((pts, box))
 
 
 def _hits_outline(region, contour, inset):
@@ -329,6 +350,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
     clk_tris = []
     pills = {}
     contours, masks, heads = [], [], []
+    triangles_by_tip = {}
     wire_order = []
     polygons = []
     dots = []
@@ -417,6 +439,8 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 clk_tris.append(bb)
             elif role in ("arrow-head", "curve-tip"):
                 heads.append((order, "arrow", pts))
+                if len(pts) == 3:
+                    triangles_by_tip[pts[1]] = pts
                 if role == "arrow-head":
                     fallback_arrowheads.append(bb)
             elif role == "box":
@@ -459,6 +483,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                     check_canvas(f"{label} arrowhead", bounds(points))
                 for i in range(0, len(points)-2, 3):
                     heads.append((order, "arrow", points[i:i+3]))
+                    triangles_by_tip[points[i]] = points[i:i+3]
             try:
                 paths = parse_path_subpaths(el.get("d", ""))
             except ValueError as exc:
@@ -592,6 +617,7 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
 
     labels = [(i, repr(t), text_quads[i]) for _, _, _, _, t, _, i, _ in texts if t.strip()]
     errors.extend(occlusion_errors(labels, contours, masks, heads))
+    warnings.extend(partial_node_overlaps(contours))
 
     # 1. Text vs Text overlap
     for i in range(len(texts)):
@@ -721,16 +747,23 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             break
         if any(math.hypot(tx-cx, ty-cy) < r-1 for cx,cy,r in circle_nodes):
             errors.append(f"  [WIRE-NODE] {trole} tip inside circle @({tx:g},{ty:g})")
+        triangle = triangles_by_tip.get((tx, ty))
+        head_box = bounds(triangle) if triangle else None
         for w_i, sp_i, s_i, role, x1, y1, x2, y2 in flat_segs:
             if w_i == tw_i:
                 continue
-            dist, _ = pt_to_seg_dist_and_t(tx, ty, x1, y1, x2, y2)
-            if dist <= 3.5:
+            # Catch contact at the tip as well as crossings through the base.
+            # For custom markers without recorded geometry, estimate by distance.
+            distance = pt_to_seg_dist_and_t(tx, ty, x1, y1, x2, y2)[0]
+            hit = distance <= (0.8 if triangle else 3.5)
+            if not hit and triangle and seg_intersects_rect(x1, y1, x2, y2, *head_box):
+                hit = _hits_outline(triangle, ((x1, y1), (x2, y2)), .05)
+            if hit:
                 errors.append(f"  [WIRE-ARROW] {role} passes through arrowhead of {trole} @({tx:.0f},{ty:.0f})")
                 break
 
-    # 5. Misplaced junction dots
-    for cx, cy in dots:
+    # 5. Count directions identically for split trunks and continuous wires.
+    def junction_rays(cx, cy):
         rays = set()
         for w_i, sp_i, s_i, role, x1, y1, x2, y2 in flat_segs:
             dist, _ = pt_to_seg_dist_and_t(cx, cy, x1, y1, x2, y2)
@@ -744,6 +777,10 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
                 else:
                     rays.add(quantize_angle(x2 - x1, y2 - y1))
                     rays.add(quantize_angle(x1 - x2, y1 - y2))
+        return rays
+
+    for cx, cy in dots:
+        rays = junction_rays(cx, cy)
         if len(rays) < 3:
             errors.append(f"  [DOT-BAD] dot @({cx:.0f},{cy:.0f}) has only {len(rays)} outgoing wire rays")
         for ax, ay, _, ar, _ in arrow_tips:
@@ -799,14 +836,14 @@ def audit_svg(svg_path, min_print_pt=DEFAULT_MIN_PT, check_prose=True):
             dist, _ = pt_to_seg_dist_and_t(px, py, x1, y1, x2, y2)
             if dist <= 2.2:
                 touches_other = True
-                d_s = math.hypot(px - x1, py - y1)
-                d_e = math.hypot(px - x2, py - y2)
-                if (not has_arr) and (not has_dot_near(px, py)) and (not near_any_node(px, py, tol=4.0)):
-                    if d_s > 2.5 and d_e > 2.5:
-                        key = (round(px), round(py))
-                        if key not in reported_t:
-                            reported_t.add(key)
-                            errors.append(f"  [T-NO-DOT] {role} @({px:.0f},{py:.0f}) T-joins {r2} without dot")
+                break
+        # Only inspect actual endpoints. Two through wires may cross freely.
+        key = (round(px), round(py))
+        if (touches_other and not has_arr and role != "wire-flow" and key not in reported_t and
+                not has_dot_near(px, py) and not near_any_node(px, py, tol=4.0)
+                and len(junction_rays(px, py)) >= 3):
+            reported_t.add(key)
+            errors.append(f"  [T-NO-DOT] {role} junction @({px:.0f},{py:.0f}) without dot")
         if (not wire_has_any_arr) and (not touches_other) and (not near_any_node(px, py, tol=7.0)) and (not has_dot_near(px, py, tol=3.0)):
             errors.append(f"  [WIRE-STUB] dangling trunk {role} endpoint @({px:.0f},{py:.0f})")
 
@@ -904,4 +941,5 @@ def main():
 
 
 if __name__ == "__main__":
+    configure_output()
     main()

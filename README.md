@@ -38,7 +38,7 @@ git clone https://github.com/tjh25863/CS-textbook-svg-skill.git .agents/skills/t
 
 > 用 `$textbook-svg-diagram` 为我的课程设计报告配图。请结合项目代码、报告模板和课设要求，抓住重点，尤其关注工作原理和系统结构。自行决定图的类型、数量和详细程度，绘制清晰、美观、风格统一的插图。先生成绘图计划供我核验。
 
-图中用位置、方向和分组表达关系，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
+原理图突出关键机制，项目实现图以代码和实际行为为依据。图中用位置、方向和分组表达关系，保留读图所需的条件与关键数值，正文负责推导和解释。导出 PDF 或 PNG 需要先[配置渲染环境](#导出-png-和-pdf)。
 
 ## 运行 Python 示例
 
@@ -52,6 +52,8 @@ cd CS-textbook-svg-skill
 ### 生成 SVG
 
 建议使用 Python 3.10 或更高版本。[绘图库](scripts/svg_kit.py)和静态检查脚本在常规使用时只需要 Python 标准库。
+
+用 `check.py` 运行项目中的绘图脚本时，可以直接从 `svg_kit` 导入组件，将 SVG 保存到 `sys.argv[1]`。导入路径只对本次运行生效，无需修改系统环境变量。
 
 ```bash
 python scripts/check.py examples/demo_bw_graph.py out_bw.svg --skip-render --strict
@@ -92,7 +94,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 公式以矢量路径嵌入 SVG，并保留 LaTeX 源码。修改公式时，编辑生成脚本后重新出图。查看成图或导出 PNG、PDF 无需安装 TeX。
 
-中英文混排或表格较密时，可用浏览器测量实际文字宽度，辅助确定模块和表格尺寸。详见[文字与公式接口](references/api.md#typography)。
+中英文混排或表格较密时，建议在条件允许时用浏览器测量实际文字宽度，辅助确定模块和表格尺寸。详见[文字测量](references/api.md#typography)和 [LaTeX 公式](references/latex-math.md)。
 
 ## 更多效果图
 
@@ -120,6 +122,8 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 默认优先使用内置配色（`color`），用中性色画主体，蓝色突出重点或控制路径，红色标记反馈或异常。追踪多条依赖关系时，可按需选用绿、青、琥珀色（`semantic`）。这些颜色由绘图脚本显式指定，单独切换到 `semantic` 不会自动着色。指定黑白风格时使用 `bw`。
 
+图中配色较少时（如黑、蓝、红），重点模块默认用**经典蓝搭配极浅蓝底**。表格选中行可用稍深的浅蓝底，让读者一眼找到目标。其他场景按画面需要选择，若多种颜色同时强调不同关系，可用 `SvgDoc(blue="balanced")` 切换到更柔和的**协调蓝**。同系列插图通常沿用同一种蓝色。
+
 | 想表达的关系 | 适用图形 | 建议配色 |
 | --- | --- | --- |
 | 算法执行前后有什么变化 | 多栏对照、数组与矩阵追踪 | `color` |
@@ -134,7 +138,7 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 
 ## 如何看检查结果
 
-[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。静态检查和浏览器复检都会检查文字是否局部压住节点、标签白底是否挡住节点轮廓、激活框或箭头。浏览器复检会按实际字体测量文本边界。`--strict` 会把警告计入失败。疑似悬空箭头、来源不明的连接点、未标明用途的图形和文字密度等复核提示不会导致检查失败。
+[`check.py`](scripts/check.py) 会检查文字重叠、连线遮挡、箭头、字号和文字对比度等问题。静态检查和浏览器复检都会检查文字是否局部压住节点、标签白底是否挡住节点轮廓、激活框或箭头。浏览器复检会按实际字体测量文本边界。静态检查还会提示模块局部重叠，检查导线汇合处是否漏画实心点、其他连线是否穿过箭头。`--strict` 会把警告计入失败。疑似悬空箭头、来源不明的连接点、未标明用途的图形和文字密度等复核提示不会导致检查失败。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -142,6 +146,8 @@ python scripts/check.py out_tlb.svg --fit --scale 3
 | `PARTIAL` | 已完成静态检查，但渲染或所需导出未完成。检查 Playwright、浏览器和命令参数。 |
 | `FAIL` | 检查发现错误。根据输出中的规则名、文字和坐标定位问题。 |
 
-[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。手写 SVG 可用 `data-role` 标明连线和节点。复杂样式、相对单位和复用符号仍需人工复核。即使检查通过，也要核实箭头指向、标签归属和连接关系。交稿前，先缩小看构图和视觉重心，再按阅读尺寸对照正文核实数据和时序，最后放大检查连线汇合处、箭头端点和密集标注。
+`check.py` 先在临时目录生成候选文件，检查失败时保留原有文件。`PARTIAL` 时，如果目标位置还没有同名 SVG，可以保留通过静态检查的新 SVG。本次实际保存的文件以 `[SAVED]` 为准。
 
-[Skill 设计原则](SKILL.md) · [绘图 API 与检查规则](references/api.md) · [配色、字体与尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)
+[静态检查](scripts/audit_svg.py)和[浏览器复检](scripts/render_svg.py)主要针对本工具生成的 SVG。手写 SVG 可用 `data-role` 标明连线和节点。复杂样式、相对单位和复用符号仍需人工复核。即使检查通过，也要核实箭头指向、标签归属和连接关系。交稿前，先缩小看构图和视觉重心，再按阅读尺寸对照正文核实数据和时序，最后放大检查连线汇合处、箭头端点和密集标注。若读者仍难以看出关键机制，可以重新构图。
+
+[Skill 设计原则](SKILL.md) · [绘图 API](references/api.md) · [导出选项与检查规则](references/audit-codes.md) · [配色、字体与尺寸](references/visual-system.md) · [10 类布局](references/diagram-archetypes.md)

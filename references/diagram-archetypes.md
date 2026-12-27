@@ -4,8 +4,10 @@ Start with the relationship the reader needs to understand. Follow relevant conv
 
 ## Combining views in a complex figure
 
-Choose a spatial relationship that makes the mechanism visible. Combine these techniques freely.
+Decide which relationships the reader needs to see together. A shared position, path or symbol can connect two views without another paragraph of labels. If independent questions compete for attention, give them separate figures.
 
+- **Structure and behavior.** Use the structure as a frame for the action. Let an object's outline, compartments and connection points reveal its function. Show the change where it happens. Keep the rest of the structure visible as context.
+- **Following one object across a figure.** Carry a distinctive cue from the relevant part of a label through a port or path to its destination. When two views show the same object, matching its position or appearance can establish identity without implying a transfer.
 - **Part and whole.** Expand a selected region beside its source, linking the boundaries to show exactly what the detail covers. Repeat for deeper levels while keeping the parent visible.
 - **Multiple paths to one object.** Draw a shared object once. Put distinct references or indexes on separate sides and give each traversal a clear lane. Keep object identity stable when a pointer changes.
 - **Address translation.** Align each field with the lookup it controls. Trace the selected entry through successive levels and carry unchanged fields directly to the result.
@@ -13,11 +15,11 @@ Choose a spatial relationship that makes the mechanism visible. Combine these te
 
 ## 1. Structural comparisons and transformations
 
-Keep corresponding objects aligned across views so readers can spot a changed edge, a new subtree or a moved element. When motion matters, preserve identities while positions change. Use an arrow between views only when it represents a transition. In a monochrome comparison, `bw_old`, `bw_del` and `bw_new` can distinguish edge roles.
+Keep corresponding objects aligned across views so readers can spot a changed edge, a new subtree or a moved element. When motion matters, preserve identities while positions change. Use an arrow between views only when it represents a transition. In a monochrome comparison, `bw_old`, `bw_del` and `bw_new` can distinguish edge roles. See the [graph comparison](../assets/demo-bw-graph.png) and [drawing script](../examples/demo_bw_graph.py) for consistent vertex placement.
 
 ## 2. Lookup tables and selection logic
 
-Expose how the key selects an entry and which conditions validate the result. Align the relevant fields of a `bit_row` with the table and the logic that uses them. Highlight the selected entries when they matter. A selected entry may still miss. Show comparison, validity checks and refill only where the implementation uses them.
+Expose how the key selects an entry and which conditions validate the result. Align the relevant fields of a `bit_row` with the table and the logic that uses them. Highlight the selected entries when they matter. A selected entry may still miss. Show comparison, validity checks and refill only where the implementation uses them. See the [lookup data path](../assets/demo-color-tlb.png) and [drawing script](../examples/demo_color_arch.py) for ways to connect fields to logic.
 
 ## 3. State machines and directed graphs
 
@@ -25,7 +27,11 @@ Group states by function or arrange them along the common transition path. Give 
 
 ## 4. Execution timelines and pipelines
 
-Align simultaneous events on a shared time axis. Distinguish work, stalls and idle intervals. If the point is a dependency, connect the producer at the moment its result becomes available to the consumer at the moment it needs that result. Use a shared hue for related operands, cells and arrows. Reserve half-cell shading for meaningful subintervals.
+Align simultaneous events on a shared time axis. A compact stage grid works well for occupancy. When the question is how a dependency is resolved, consider drawing the functional units along each instruction's path. Leave room between units for ordinary connections and reserve clear lanes across rows for dependencies.
+
+Connect the point where a value becomes available to the input that consumes it, at the relevant times. Carry the same cue through the operands and the path. Anchor a stall or redirect at its cause, then show which work waits, is discarded or resumes. Distinguish the cycle of the decision from when its effects become visible. Use half-cell shading only for meaningful subintervals.
+
+The existing [pipeline preview](../assets/pipeline-hazard.png) and [drawing script](../examples/demo_semantic_pipeline.py) combine a time axis with hardware symbols, operand highlighting and forwarding paths. Adapt the techniques to the actual stages, ports and timing.
 
 ## 5. System architecture and data paths
 

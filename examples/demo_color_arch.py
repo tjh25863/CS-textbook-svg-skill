@@ -4,7 +4,7 @@
 Demonstrates:
   - Open white canvas, no outer figure title, single-language Chinese labels + ASCII signals
   - Charcoal table header (HDR_DARK) + crisp near-black internal gridlines + BLUE_TINT active row
-  - Neutral logic gates (==, &) so blue stays focused on index/selection/control
+  - BLUE_SOFT for the two hit-test gates, BLUE_TINT for the index and selected row
   - Direct contour-anchor connections without manual 2 px air gaps
 """
 
@@ -69,8 +69,8 @@ def build_demo_tlb(out_svg):
     doc.ortho_wire([(va_spans[2][1], 67), (434, 67), (434, 108), (pa_off_x, 108), (pa_off_x, 86)], kind="heavy", arrow=True)
     doc.txt(536, 101, "VA[11:0]", size=12, weight=600, color=TEXT, align="middle", mono=True)
 
-    # Tag 比较器 ==（默认中性黑框白底，直接连轮廓锚点）
-    cmp_node = doc.cmp_circle(506, 190, r=18, sym="==")
+    # 比较器和与门共同决定是否命中，沿用控制路径的蓝色和极浅蓝底
+    cmp_node = doc.cmp_circle(506, 190, r=18, sym="==", kind="ctrl")
     va_tag_x = sum(va_spans[0]) / 2.0
     doc.ortho_wire([(va_tag_x, 86), (va_tag_x, 126), (506, 126), cmp_node["top"]], kind="data", arrow=True)
     doc.txt(354, 119, "VA[31:16]", size=12, weight=600, color=TEXT, align="middle", mono=True)
@@ -81,7 +81,7 @@ def build_demo_tlb(out_svg):
     doc.txt(448, 336, "tlb_tag", size=12, weight=600, color=TEXT, align="end", mono=True)
 
     # 命中与门 (Tag == & Valid)
-    gate = doc.and_gate(574, 228, w=42, h=44)
+    gate = doc.and_gate(574, 228, w=42, h=44, kind="ctrl")
     doc.ortho_wire([cmp_node["right"], (550, 190), (550, gate["in1"][1]), gate["in1"]], kind="ctrl", arrow=True)
     v_x = sum(tbl["col_xs"][1]) / 2.0
     doc.ortho_wire([(v_x, tbl_bot), (v_x, 366), (550, 366), (550, gate["in2"][1]), gate["in2"]], kind="ctrl", arrow=True)

@@ -17,19 +17,67 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from audit_svg import audit_many
+from svg_cli import configure_output, generator_env
 from svg_units import DEFAULT_MIN_PT
 from render_svg import DomCheckError, RenderUnavailable, fit_path, render_batch
 
 
-def generate(src, dest):
+def generate(src, staged):
     """A fresh destination prevents a previous run from satisfying this one."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=dest.parent) as work:
-        staged = Path(work) / dest.name
-        subprocess.run([sys.executable, str(src), str(staged)], check=True)
-        if not staged.is_file() or ET.parse(staged).getroot().tag.split("}")[-1] != "svg":
-            raise ValueError("Generator did not write the requested SVG")
-        staged.replace(dest)
+    subprocess.run([sys.executable, str(src), str(staged)], check=True, env=generator_env(SCRIPTS_DIR))
+    if not staged.is_file() or ET.parse(staged).getroot().tag.split("}")[-1] != "svg":
+        raise ValueError("Generator did not write the requested SVG")
+
+
+def check_candidate(args, src, dest, work):
+    generating = src.suffix.lower() == ".py"
+    candidate = src
+    if generating:
+        print(f"=== GENERATE ({src.name} -> {dest.name}) ===", flush=True)
+        candidate = work / dest.name
+        generate(src, candidate)
+
+    rendered = dom_failed = False
+    exports = []
+    partial = args.skip_render and (args.fit or args.pdf or args.gray)
+    if partial:
+        print("[SKIP-RENDER] --skip-render disables fitting and browser exports")
+    if not args.skip_render:
+        print(f"=== RENDER & DOM CHECK ({candidate.name}) ===")
+        in_place = generating or args.in_place
+        try:
+            exports = render_batch(
+                [candidate], scale=args.scale, check_dom=True, export_pdf=args.pdf,
+                export_gray=args.gray, auto_fit=args.fit, fit_pad=args.pad, in_place=in_place,
+                _stage_dir=work,
+            )
+            rendered = True
+        except RenderUnavailable as exc:
+            print(f"[SKIP-RENDER] {exc}")
+            partial = True
+        except DomCheckError as exc:
+            print(f"[FAIL-DOM] {exc}", file=sys.stderr)
+            dom_failed = rendered = True
+        if rendered and args.fit:
+            candidate = fit_path(work / candidate.name, in_place)
+
+    print(f"=== AUDIT ({candidate.name}) ===")
+    audit_errs = audit_many([candidate], min_print_pt=args.min_pt, strict=args.strict)
+    status = "FAIL" if audit_errs or dom_failed else ("PARTIAL" if partial else "PASS")
+    if status == "FAIL":
+        print("[DISCARD] Checks failed. Existing outputs are unchanged.")
+    elif status == "PARTIAL" and generating and dest.exists():
+        print(f"[KEEP] Incomplete export. Preserved {dest}")
+    else:
+        # Publish only known outputs. The generator may leave unrelated files.
+        if candidate != src:
+            exports.append(candidate)
+        for staged in exports:
+            target = dest.parent / staged.name
+            staged.replace(target)
+            print(f"[SAVED] {target}")
+    print(f"=== SUMMARY: {status} (audit_errs={audit_errs}, rendered={rendered}) ===")
+    return {"PASS": 0, "FAIL": 1, "PARTIAL": 2}[status]
 
 
 def main():
@@ -63,43 +111,17 @@ def main():
     if args.in_place and (generating or not args.fit):
         ap.error("--in-place is for fitting an existing SVG")
 
-    rendered = False
-    dom_failed = False
-    partial = args.skip_render and (args.fit or args.pdf or args.gray)
     try:
-        if generating:
-            print(f"=== GENERATE ({src.name} -> {svg_path}) ===", flush=True)
-            generate(src, svg_path)
-        if partial:
-            print("[SKIP-RENDER] --skip-render disables fitting and browser exports")
-        if not args.skip_render:
-            print(f"=== RENDER & DOM CHECK ({svg_path.name}) ===")
-            in_place = generating or args.in_place
-            try:
-                render_batch(
-                    [svg_path], scale=args.scale, check_dom=True, export_pdf=args.pdf,
-                    export_gray=args.gray, auto_fit=args.fit, fit_pad=args.pad, in_place=in_place,
-                )
-                rendered = True
-            except RenderUnavailable as exc:
-                print(f"[SKIP-RENDER] {exc}")
-                partial = True
-            except DomCheckError as exc:
-                print(f"[FAIL-DOM] {exc}", file=sys.stderr)
-                dom_failed = rendered = True
-            if rendered and args.fit:
-                svg_path = fit_path(svg_path, in_place)
-
-        print(f"=== AUDIT ({svg_path.name}) ===")
-        audit_errs = audit_many([svg_path], min_print_pt=args.min_pt, strict=args.strict)
+        if not generating and args.skip_render:
+            return check_candidate(args, src, svg_path, None)
+        svg_path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=svg_path.parent) as work:
+            return check_candidate(args, src, svg_path, Path(work))
     except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    status = "FAIL" if audit_errs or dom_failed else ("PARTIAL" if partial else "PASS")
-    print(f"=== SUMMARY: {status} (audit_errs={audit_errs}, rendered={rendered}) ===")
-    sys.exit({"PASS": 0, "FAIL": 1, "PARTIAL": 2}[status])
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    configure_output()
+    sys.exit(main())

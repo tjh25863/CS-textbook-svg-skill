@@ -2,7 +2,7 @@
 """General-purpose textbook & course-report SVG diagram builder.
 
 Built-in palettes (default: color):
-  - color (Dual-Accent): Ink skeleton + Textbook Blue (control/active) + Textbook Red (feedback/alert)
+  - color (Dual-Accent): Ink skeleton + classic or balanced blue (control/active) + red (feedback/alert)
   - semantic (Cross-Modal): Ink outlines + low-saturation semantic hues (Green / Cyan / Amber / Void)
   - bw (Monochrome): Neutral fills and strokes for black-and-white diagrams
 
@@ -54,24 +54,36 @@ BW_SOFT = "#e4e4e4"
 BW_GRID = "#a4a4a4"
 
 # color: Dual-accent textbook tokens
-BLUE = "#1d4ed8"
+BLUE = BLUE_CLASSIC = "#1d4ed8"
 BLUE_SOFT = "#f8faff"   # Whisper-light wash for bordered focus blocks & panels
-BLUE_TINT = "#e8f0fe"   # Clearer soft blue for unbordered highlights (selected rows, bitfields, overlap zones)
-BLUE_MID = "#dbeafe"    # Deeper step for ordered scales
+BLUE_TINT = BLUE_CLASSIC_TINT = "#e8f0fe"  # Selected rows and fields
+BLUE_MID = BLUE_CLASSIC_MID = "#dbeafe"    # Deeper step for ordered scales
+_BLUE_HATCH = "#bfdbfe"
 
-RED = "#b91c1c"
-RED_SOFT = "#fef2f2"
-RED_MID = "#fecaca"
+# Balanced blue shares the same near-white BLUE_SOFT.
+BLUE_BALANCED = "#24629c"
+BLUE_BALANCED_TINT = "#e0edf8"
+BLUE_BALANCED_MID = "#c8dff3"
+_BALANCED_BLUES = {
+    BLUE: BLUE_BALANCED,
+    BLUE_TINT: BLUE_BALANCED_TINT,
+    BLUE_MID: BLUE_BALANCED_MID,
+    _BLUE_HATCH: "#abcce8",
+}
 
-# semantic: Equiluminant cross-modal tokens (distinct from BLUE/RED)
-GREEN = "#15803d"
-GREEN_SOFT = "#dcf3e5"
+RED = "#aa373e"
+RED_SOFT = "#fdeeee"
+RED_MID = "#f6d6d6"
 
-CYAN = "#0e7490"
-CYAN_SOFT = "#dcf2f6"
+# semantic: Dependency and timeline colors
+GREEN = "#357343"
+GREEN_SOFT = "#e3f3e1"
 
-AMBER = "#b45309"
-AMBER_SOFT = "#fef0c7"
+CYAN = "#007077"
+CYAN_SOFT = "#d9f2f3"
+
+AMBER = "#9c550b"
+AMBER_SOFT = "#fff0d1"
 
 VOID_BG = "#f4f4f5"
 VOID_BR = "#64748b"
@@ -236,15 +248,23 @@ def est_text_width(s, size, mono=False):
     return w
 
 
-def _monochrome(svg):
-    """Convert kit paints, including markers and hatches, without touching text or URL ids."""
+def _export_paints(svg, mode, blue):
+    """Apply document colors to paint attributes only, including markers and hatches."""
+    if mode != "bw" and blue == "classic":
+        return svg
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     root = ET.fromstring(svg)
     for el in root.iter():
         for attr in ("fill", "stroke", "stop-color"):
-            luma = paint_luma(el.get(attr))
-            if luma is not None:
-                el.set(attr, "#" + f"{round(255*luma):02x}" * 3)
+            paint = el.get(attr)
+            if paint is None:
+                continue
+            if mode == "bw":
+                luma = paint_luma(paint)
+                if luma is not None:
+                    el.set(attr, "#" + f"{round(255*luma):02x}" * 3)
+            elif (balanced := _BALANCED_BLUES.get(paint.lower())) is not None:
+                el.set(attr, balanced)
     return ET.tostring(root, encoding="unicode") + "\n"
 
 
@@ -301,12 +321,21 @@ class SvgDoc:
         ),
     }
 
-    def __init__(self, width=780, height=340, title="", desc="", print_mm=150, mode="color", font_profile="sans"):
+    def __init__(self, width=780, height=340, title="", desc="", print_mm=150, mode="color",
+                 font_profile="sans", *, lang="zh", blue="classic"):
         self.w = width
         self.h = height
         self.title = title
         self.desc = desc
         self.print_mm = print_mm
+        if lang not in ("zh", "en"):
+            raise ValueError("Use 'zh' or 'en' for built-in labels, or supply custom labels")
+        self.lang = lang
+        if blue == "textbook":  # Preserve the color of scripts using the former name.
+            blue = "balanced"
+        if blue not in ("classic", "balanced"):
+            raise ValueError("Use 'classic' or 'balanced' for blue")
+        self.blue = blue
         self.mode = mode  # "color" | "bw" | "semantic"
         self.font_profile = font_profile if font_profile in self.FONT_PROFILES else "sans"
 
@@ -347,19 +376,19 @@ class SvgDoc:
             + f"""
   <pattern id="hatch-gray" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="7" height="7" fill="{SURFACE_ALT}"/>
-    <line x1="0" y1="0" x2="0" y2="7" stroke="#cbd5e1" stroke-width="1.8"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="{GRID}" stroke-width="1.8"/>
   </pattern>
   <pattern id="hatch-blue" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="7" height="7" fill="{BLUE_SOFT}"/>
-    <line x1="0" y1="0" x2="0" y2="7" stroke="#bfdbfe" stroke-width="1.8"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="{_BLUE_HATCH}" stroke-width="1.8"/>
   </pattern>
   <pattern id="hatch-red" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="7" height="7" fill="{RED_SOFT}"/>
-    <line x1="0" y1="0" x2="0" y2="7" stroke="#fca5a5" stroke-width="1.6"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#e9abad" stroke-width="1.6"/>
   </pattern>
   <pattern id="hatch-amber" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="7" height="7" fill="{AMBER_SOFT}"/>
-    <line x1="0" y1="0" x2="0" y2="7" stroke="#fcd34d" stroke-width="1.6"/>
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#edc37a" stroke-width="1.6"/>
   </pattern>
 {extra}
 </defs>"""
@@ -387,8 +416,7 @@ class SvgDoc:
                       self.junctions, self.texts, labels):
             out.extend(layer)
         out.append("</svg>\n")
-        svg = "\n".join(out)
-        return _monochrome(svg) if self.mode == "bw" else svg
+        return _export_paints("\n".join(out), self.mode, self.blue)
 
     def save(self, path):
         p = Path(path)
@@ -629,7 +657,7 @@ class SvgDoc:
             tgt.append(_arrow_polygon_svg(*s_poly, sz_start, col))
 
     def ortho_wire(self, pts, kind="data", arrow=True, arrow_start=False, start_dot=False,
-                   sw=None, fg=False, *, strict=False):
+                   sw=None, fg=False, *, strict=False, role=None):
         """Join the supplied points in order. For automatic bends, call route_ortho first."""
         pts = list(pts)
         if len(pts) < 2:
@@ -639,7 +667,7 @@ class SvgDoc:
                 if a[0] != b[0] and a[1] != b[1]:
                     raise ValueError(f"Diagonal segment {a} to {b}. Add a bend or use route_ortho().")
         d = "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in pts)
-        self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, fg=fg)
+        self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, fg=fg, role=role)
         if start_dot:
             self.dot(pts[0][0], pts[0][1], kind=kind, r=2.8, tap=True)
 
@@ -651,7 +679,7 @@ class SvgDoc:
     def edge(
         self, p1, p2, kind="bw", arrow=True, arrow_start=False,
         trim1=0.0, trim2=0.0, bend=0.0, sw=None, dash=None, fg=False,
-        label=None, label_offset=(0, 0), label_size=12, label_color=None,
+        label=None, label_offset=None, label_size=12, label_color=None,
         label_weight=None, label_mono=False, label_math=False, label_pill=False,
     ):
         """Connect two points (e.g. graph/FSM node centers) with exact boundary trimming and optional arc bend."""
@@ -680,12 +708,32 @@ class SvgDoc:
             ly = 0.25 * sy + 0.5 * cy + 0.25 * ey
 
         self.wire(d, kind=kind, arrow=arrow, arrow_start=arrow_start, sw=sw, dash=dash, fg=fg)
-        if label is not None:
+        if _has_label(label):
             col = label_color or WIRE_STYLES.get(kind, WIRE_STYLES["data"])[0]
+            weight = self._label_weight if label_weight is None else label_weight
+            if label_offset is None:
+                # Project the label onto the normal at the midpoint. Use the
+                # outside of a bend, otherwise prefer above or right of the edge.
+                w, up, down = self.measure_text(label, label_size, weight, label_mono, label_math)
+                if label_pill:
+                    up, down = self._pill_extents(self._calib_size(label_size), up, down,
+                                                  self._measure is not None)
+                    w += 8
+                nx, ny = -uy, ux
+                if bend < 0 or (not bend and (ny > 0 or (ny == 0 and nx < 0))):
+                    nx, ny = -nx, -ny
+                gap = 4 + (abs(nx)*w + abs(ny)*(up+down))/2
+                if not bend:
+                    # Flip near the canvas edge if the opposite side fits better.
+                    def overflow(sign):
+                        x, y = lx + sign*gap*nx, ly + sign*gap*ny
+                        return max(0, w/2-x, x+w/2-self.w, (up+down)/2-y, y+(up+down)/2-self.h)
+                    if overflow(-1) < overflow(1):
+                        nx, ny = -nx, -ny
+                label_offset = (gap*nx, gap*ny + (up-down)/2)
             self.txt(
                 lx + label_offset[0], ly + label_offset[1], label,
-                size=label_size, weight=self._label_weight if label_weight is None else label_weight,
-                color=col, align="middle",
+                size=label_size, weight=weight, color=col, align="middle",
                 mono=label_mono, math=label_math, pill=label_pill,
             )
 
@@ -1099,10 +1147,12 @@ class SvgDoc:
     # ==========================================================================
     # Space-Time / Execution Timeline Primitives
     # ==========================================================================
-    def time_grid(self, x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label="时钟周期", axis_y=18):
+    def time_grid(self, x0, top_y, n_cols, col_w, grid_h, labels=None, axis_label=..., axis_y=18):
         """Top timeline axis + column headers + vertical dashed cycle gridlines."""
         ax_x2 = x0 + n_cols * col_w + 4
         self.wire(f"M{x0:.1f} {axis_y:.1f} H{ax_x2:.1f}", kind="aux", arrow=True, sw=1.25, layer=self.grid, role="axis")
+        if axis_label is ...:
+            axis_label = "Clock cycle" if self.lang == "en" else "时钟周期"
         if axis_label:
             self.txt(x0 - 10, axis_y + 4, axis_label, size=12, weight=self._label_weight, color=MUTED, align="end")
         col_labels = labels or [f"C{c}" for c in range(1, n_cols + 1)]
@@ -1112,15 +1162,24 @@ class SvgDoc:
             if i < n_cols:
                 self.txt(gx + col_w / 2.0, axis_y + 19, col_labels[i], size=12, weight=700, color=TEXT, align="middle", mono=True)
 
-    def stage_box(self, cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=INK, dashed=False, hatch=None):
+    def _stage_label(self, cx, cy, label, color, label_size, mono):
+        # Keep Latin stage codes in the same face when a CJK status is appended.
+        if mono is None:
+            mono = not _has_cjk(label) or bool(re.search(r"[A-Za-z]", str(label)))
+        sz = self._calib_size(label_size)
+        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=color,
+                 align="middle", mono=mono, auto_scale=False)
+
+    def stage_box(self, cx, cy, label, w=48, h=32, fill=PAPER, stroke=INK, txt_color=INK, dashed=False, hatch=None,
+                  *, label_size=12.5, mono=None):
         x, y = cx - w / 2.0, cy - h / 2.0
         use_fill = f"url(#{hatch})" if hatch else fill
         self.rect(self.nodes, x, y, w, h, fill=use_fill, stroke=stroke, sw=1.35, dash="4 2.5" if dashed else None, role="box")
-        sz = self._calib_size(11.5 if len(str(label)) >= 5 else 12.5)
-        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=txt_color, align="middle", mono=not _has_cjk(label), auto_scale=False)
+        self._stage_label(cx, cy, label, txt_color, label_size, mono)
         return anchors(x, y, w, h, include_box=True)
 
-    def split_cell(self, cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32):
+    def split_cell(self, cx, cy, label="Reg", shade="none", shade_fill=GREEN_SOFT, w=48, h=32,
+                   *, label_size=12.5, mono=None):
         """Half-shaded cell (e.g. write in 1st half-cycle, read in 2nd half-cycle)."""
         x, y = cx - w / 2.0, cy - h / 2.0
         self.rect(self.nodes, x, y, w, h, fill=PAPER, stroke="none", sw=0, role="shade")
@@ -1131,8 +1190,7 @@ class SvgDoc:
         if shade in ("left", "right"):
             self.line(self.nodes, cx, y, cx, y + h, stroke=GRID, sw=0.85, role="divider")
         self.rect(self.nodes, x, y, w, h, fill="none", stroke=INK, sw=1.35, role="box")
-        sz = self._calib_size(12.5)
-        self.txt(cx, cy + sz * 0.35, label, size=sz, weight=700, color=INK, align="middle", mono=not _has_cjk(label), auto_scale=False)
+        self._stage_label(cx, cy, label, INK, label_size, mono)
         return anchors(x, y, w, h, include_box=True)
 
     # ==========================================================================
@@ -1410,7 +1468,7 @@ class SvgDoc:
     # ==========================================================================
     # Compact Inline Legend
     # ==========================================================================
-    def legend_bar(self, items, y=18, right_x=None, show_cross=False, *, cross_label="无点交叉 / 实心相连"):
+    def legend_bar(self, items, y=18, right_x=None, show_cross=False, *, cross_label=...):
         """Compact borderless inline legend: items = list of (wire_kind, label)."""
         if not items and not show_cross:
             return
@@ -1422,6 +1480,8 @@ class SvgDoc:
             w_est = 36 + self.measure_text(lbl, l_sz, self._label_weight, auto_scale=False)[0] + 18
             specs.append((kind, lbl, col, w_est))
         if show_cross:
+            if cross_label is ...:
+                cross_label = "Crossing / Junction" if self.lang == "en" else "无点交叉 / 实心相连"
             specs.append(("cross", cross_label, MUTED, 56 + self.measure_text(cross_label, c_sz, auto_scale=False)[0]))
         total_w = sum(s[3] for s in specs)
         rx = (self.w - 16) if right_x is None else right_x
